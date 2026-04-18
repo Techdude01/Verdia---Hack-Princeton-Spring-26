@@ -1,4 +1,4 @@
-# Metabolic Circuit Breaker
+# GlycoBridge
 
 Verified food purchases → Gemini-scored metabolic risk → dynamic insurance pricing.
 Prevents the expensive progression **T2D → ESRD** by replacing static wellness

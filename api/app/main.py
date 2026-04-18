@@ -27,7 +27,7 @@ async def lifespan(_app: FastAPI):
         await stop_pubsub()
 
 
-app = FastAPI(title="Metabolic Circuit Breaker API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="GlycoBridge API", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

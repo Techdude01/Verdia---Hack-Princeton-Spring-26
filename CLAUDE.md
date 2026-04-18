@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**Metabolic Circuit Breaker** — a hackathon app that ties verified food-purchase data to real-time metabolic risk scoring and dynamic insurance premium pricing. Two dashboards: patient (score gauge + food log) and insurer (cohort heatmap + claims log).
+**GlycoBridge** — a hackathon app that ties verified food-purchase data to real-time metabolic risk scoring and dynamic insurance premium pricing. Two dashboards: patient (score gauge + food log) and insurer (cohort heatmap + claims log).
 
 ## Commands
 

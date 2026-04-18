@@ -14,18 +14,18 @@ import {
 
 export function RiskDivergenceChart({
   currentPathData,
-  mcbPathData,
+  gbPathData,
 }: {
   currentPathData: { month: number; cost: number; label?: string }[];
-  mcbPathData: { month: number; cost: number; label?: string }[];
+  gbPathData: { month: number; cost: number; label?: string }[];
 }) {
   // Combine data for the chart
   const combinedData = currentPathData.map((current, idx) => ({
     month: current.month,
     currentPath: current.cost,
-    mcbPath: mcbPathData[idx]?.cost || null,
+    gbPath: gbPathData[idx]?.cost || null,
     currentLabel: current.label,
-    mcbLabel: mcbPathData[idx]?.label,
+    gbLabel: gbPathData[idx]?.label,
   }));
 
   return (
@@ -76,16 +76,16 @@ export function RiskDivergenceChart({
               dataKey="currentPath"
               stroke="#dc2626"
               strokeWidth={3}
-              name="Current Path (No MCB)"
+              name="Current Path (No GlycoBridge)"
               dot={{ fill: "#dc2626", r: 4 }}
               style={{ filter: "drop-shadow(0 0 6px rgba(220, 38, 38, 0.6))" }}
             />
             <Line
               type="monotone"
-              dataKey="mcbPath"
+              dataKey="gbPath"
               stroke="#00ff88"
               strokeWidth={3}
-              name="With MCB Program"
+              name="With GlycoBridge Program"
               dot={{ fill: "#00ff88", r: 4 }}
               style={{ filter: "drop-shadow(0 0 6px rgba(0, 255, 136, 0.6))" }}
             />
@@ -111,7 +111,7 @@ export function RiskDivergenceChart({
 
         <div className="p-6 bg-electric/10 border border-electric/30 rounded-lg">
           <div className="text-xs uppercase tracking-wider text-electric mb-2">
-            Your Path With MCB
+            Your Path With GlycoBridge
           </div>
           <div className="text-2xl font-bold text-electric mb-1">
             Risk reduced 40%

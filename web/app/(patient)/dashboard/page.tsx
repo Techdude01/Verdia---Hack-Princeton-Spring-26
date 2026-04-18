@@ -99,7 +99,7 @@ function Header({ email }: { email: string | null }) {
     <header className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
       <div>
         <div className="text-3xl font-semibold tracking-tight">
-          Metabolic <span className="text-electric">Circuit Breaker</span>
+          Glyco<span className="text-electric">Bridge</span>
         </div>
         <div className="text-slate-400 text-sm mt-1">Patient Dashboard — {email}</div>
       </div>

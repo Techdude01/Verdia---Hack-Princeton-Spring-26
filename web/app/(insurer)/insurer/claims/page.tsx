@@ -52,7 +52,7 @@ export default function ClaimsPage() {
                   {exp ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                   <div className="flex-1">
                     <div className="font-medium">
-                      MCB-{c.edi835?.interchange_control_number ?? c.id}
+                      GB-{c.edi835?.interchange_control_number ?? c.id}
                     </div>
                     <div className="text-xs text-slate-500">
                       {c.member_email || `member-${c.member_id}`} ·{" "}

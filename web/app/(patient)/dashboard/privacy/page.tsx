@@ -26,7 +26,7 @@ export default function PrivacyPage() {
           </h3>
           <div className="space-y-3 text-sm text-slate-300">
             <p>
-              MCB uses advanced cryptographic techniques to prove compliance without revealing
+              GlycoBridge uses advanced cryptographic techniques to prove compliance without revealing
               your actual purchase data. Your food choices are scored locally, and only the
               aggregated metabolic health score is transmitted to your insurer.
             </p>

@@ -4,7 +4,7 @@ import Script from "next/script";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Metabolic Circuit Breaker",
+  title: "GlycoBridge",
   description: "Verified food purchases → dynamic insurance pricing.",
 };
 

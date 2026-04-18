@@ -23,7 +23,7 @@ export function MLRChart({
 }) {
   const data = [
     { scenario: "Baseline (no program)", claims: baselineCents / 100 },
-    { scenario: "With MCB program", claims: projectedCents / 100 },
+    { scenario: "With GlycoBridge", claims: projectedCents / 100 },
   ];
   return (
     <div className="panel p-6">

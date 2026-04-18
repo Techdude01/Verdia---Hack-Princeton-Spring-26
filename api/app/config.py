@@ -5,7 +5,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    DATABASE_URL: str = "postgresql+psycopg://mcb:mcb@postgres:5432/mcb"
+    DATABASE_URL: str = "postgresql+psycopg://glycobridge:glycobridge@postgres:5432/glycobridge"
     REDIS_URL: str = "redis://redis:6379/0"
 
     GEMINI_API_KEY: str = ""

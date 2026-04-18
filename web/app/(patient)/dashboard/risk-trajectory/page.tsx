@@ -54,9 +54,9 @@ export default function RiskTrajectoryPage() {
     { month: 18, cost: ESRD_COST, label: "ESRD" },
   ];
 
-  // Project "MCB path" - improving
+  // Project "GlycoBridge path" - improving
   const improvementRate = 0.4; // 40% reduction
-  const mcbPathData = [
+  const gbPathData = [
     { month: 0, cost: currentCost, label: "Today" },
     { month: 3, cost: currentCost * 0.95 },
     { month: 6, cost: currentCost * 0.85 },
@@ -100,7 +100,7 @@ export default function RiskTrajectoryPage() {
 
       <RiskDivergenceChart
         currentPathData={currentPathData}
-        mcbPathData={mcbPathData}
+        gbPathData={gbPathData}
       />
 
       <div className="mt-8 grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -118,7 +118,7 @@ export default function RiskTrajectoryPage() {
 
         <div className="panel-glass p-6">
           <div className="text-xs uppercase tracking-wider text-slate-400 mb-2">
-            Projected Without MCB
+            Projected Without GlycoBridge
           </div>
           <div className="text-3xl font-bold text-red-400">
             ${ESRD_COST.toLocaleString()}
@@ -153,7 +153,7 @@ export default function RiskTrajectoryPage() {
             and eventual ESRD within 18-24 months for high-risk individuals.
           </p>
           <p>
-            <strong className="text-electric">MCB Path:</strong> With verified compliance to metabolic-friendly
+            <strong className="text-electric">GlycoBridge Path:</strong> With verified compliance to metabolic-friendly
             food choices, clinical studies show a 40-60% reduction in disease progression. Your real-time
             purchase verification and AI-scored metabolic impact create accountability that drives sustained
             behavior change.

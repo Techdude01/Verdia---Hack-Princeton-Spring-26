@@ -3,15 +3,15 @@ services:
     image: postgres:16-alpine
     profiles: ["local"]
     environment:
-      POSTGRES_USER: mcb
-      POSTGRES_PASSWORD: mcb
-      POSTGRES_DB: mcb
+      POSTGRES_USER: glycobridge
+      POSTGRES_PASSWORD: glycobridge
+      POSTGRES_DB: glycobridge
     ports:
       - "5432:5432"
     volumes:
-      - mcb_pgdata:/var/lib/postgresql/data
+      - glycobridge_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U mcb"]
+      test: ["CMD-SHELL", "pg_isready -U glycobridge"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -58,4 +58,4 @@ services:
     command: pnpm dev
 
 volumes:
-  mcb_pgdata:
+  glycobridge_pgdata:
