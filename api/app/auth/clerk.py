@@ -98,7 +98,9 @@ async def get_current_user(
     bypasses JWT verification. This is gated on the CLERK_JWKS_URL being empty
     so production deployments cannot use it.
     """
-    if x_demo_user and not settings.CLERK_JWKS_URL:
+    if not settings.CLERK_JWKS_URL:
+        if not x_demo_user:
+            raise HTTPException(status_code=401, detail="Set X-Demo-User header for local dev (CLERK_JWKS_URL not configured)")
         parts = x_demo_user.split(":")
         clerk_user_id = parts[0]
         role = parts[1] if len(parts) > 1 else "patient"
