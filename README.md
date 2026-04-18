@@ -22,8 +22,16 @@ Two dashboards, one system:
 ## Quickstart
 
 ```bash
-cp .env.example .env        # fill in K2 Think, Clerk, Knot keys
-docker compose up --build   # postgres + redis + api + web
+cp .env.example .env
+# set DATABASE_URL to your Supabase Postgres URL (sslmode=require)
+# optional: set REDIS_URL to Upstash/Redis Cloud for realtime fanout
+docker compose up --build   # api + web (cloud storage)
+```
+
+If you want fully local storage for development, use the local profile:
+
+```bash
+docker compose --profile local up --build  # postgres + redis + api + web
 ```
 
 - Web: http://localhost:3000
@@ -46,8 +54,16 @@ docker compose exec api python -m scripts.seed_knot_demo
 | Var | Notes |
 |-----|-------|
 | `K2THINK_API_KEY` | Without it the scorer falls back to a keyword heuristic so the demo still works offline. |
+| `DATABASE_URL` | Required. Use your Supabase Postgres connection string with `sslmode=require`. |
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` / `CLERK_SECRET_KEY` / `CLERK_JWKS_URL` | Required for real auth. |
 | `KNOT_CLIENT_ID` / `KNOT_SECRET` / `KNOT_WEBHOOK_SECRET` | Sandbox creds. Without them, `POST /patient/knot/session` returns a stub and the demo uses manual food entry. |
+| `REDIS_URL` | Optional. If empty, realtime websocket fanout is disabled but core scoring/storage still works. |
+
+### Supabase notes
+
+- In Supabase dashboard, copy your Postgres connection string and convert prefix to `postgresql+psycopg://`.
+- Keep `?sslmode=require` in the URL.
+- Run app migrations against Supabase by starting API once (`alembic upgrade head` runs on startup).
 
 ### Role assignment
 

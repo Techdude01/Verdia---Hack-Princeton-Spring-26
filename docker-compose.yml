@@ -1,6 +1,7 @@
 services:
   postgres:
     image: postgres:16-alpine
+    profiles: ["local"]
     environment:
       POSTGRES_USER: mcb
       POSTGRES_PASSWORD: mcb
@@ -17,6 +18,7 @@ services:
 
   redis:
     image: redis:7-alpine
+    profiles: ["local"]
     ports:
       - "6379:6379"
     healthcheck:
@@ -29,13 +31,8 @@ services:
     build: ./api
     env_file: ./.env
     environment:
-      DATABASE_URL: postgresql+psycopg://mcb:mcb@postgres:5432/mcb
-      REDIS_URL: redis://redis:6379/0
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
     ports:
       - "8000:8000"
     volumes:

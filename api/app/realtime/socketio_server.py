@@ -68,7 +68,15 @@ async def _pubsub_loop() -> None:
 async def start_pubsub() -> None:
     global _pubsub_task
     if _pubsub_task is None or _pubsub_task.done():
+        if not settings.REDIS_URL:
+            log.warning("REDIS_URL is empty; realtime pub/sub disabled")
+            return
         _pubsub_task = asyncio.create_task(_pubsub_loop())
+        # Fail fast on connection errors instead of crashing app startup.
+        await asyncio.sleep(0)
+        if _pubsub_task.done() and _pubsub_task.exception() is not None:
+            log.warning("Redis pub/sub unavailable; realtime pub/sub disabled: %s", _pubsub_task.exception())
+            _pubsub_task = None
 
 
 async def stop_pubsub() -> None:
