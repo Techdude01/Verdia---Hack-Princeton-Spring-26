@@ -28,7 +28,7 @@ export default function Home() {
         </h1>
         <p className="mt-6 text-slate-300 max-w-2xl text-lg">
           We replace static wellness discounts with real-time metabolic risk pricing.
-          Every grocery purchase is scored by Gemini for glycemic impact, aggregated into
+          Every grocery purchase is scored by a K2 Think agent for glycemic impact, aggregated into
           a rolling risk band, and translated into a preventive-care credit on your
           monthly premium — before a Type 2 Diabetes diagnosis ever becomes an ESRD claim.
         </p>
@@ -60,7 +60,7 @@ export default function Home() {
 
       <section className="mt-20 grid grid-cols-1 md:grid-cols-3 gap-5">
         <Card title="Ingest" body="SKU-level purchases via KnotAPI and manual entry." />
-        <Card title="Score" body="Gemini rates each item's metabolic impact with a one-sentence clinical rationale." />
+        <Card title="Score" body="A K2 Think agent rates each item's metabolic impact with concise reasoning and tool-assisted lookups when needed." />
         <Card title="Price" body="Rolling 7-day score adjusts your premium; insurers see projected claims savings." />
       </section>
     </main>

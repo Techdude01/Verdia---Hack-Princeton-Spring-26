@@ -1,11 +1,11 @@
 # Metabolic Circuit Breaker
 
-Verified food purchases → Gemini-scored metabolic risk → dynamic insurance pricing.
+Verified food purchases → K2 Think agent-scored metabolic risk → dynamic insurance pricing.
 Prevents the expensive progression **T2D → ESRD** by replacing static wellness
 discounts with real-time, verified metabolic risk pricing.
 
 Two dashboards, one system:
-- **Patient** — score gauge, food log with Gemini reasoning, premium-savings card.
+- **Patient** — score gauge, food log with K2 Think reasoning, premium-savings card.
 - **Insurer** — cohort risk distribution, projected claims savings, 835 remittance log.
 
 ## Stack
@@ -14,7 +14,7 @@ Two dashboards, one system:
 |------------|-------|
 | Frontend   | Next.js 15 (App Router), TailwindCSS, Recharts, Clerk, socket.io-client |
 | Backend    | FastAPI + python-socketio, SQLAlchemy 2, Alembic |
-| AI         | K2 Think V2 with streamed chat completions + heuristic fallback |
+| AI         | K2 Think V2 ReAct agent + Tavily search + heuristic fallback |
 | Data       | PostgreSQL 16, Redis 7 |
 | Ingestion  | KnotAPI sandbox (Transaction Link) |
 | Deploy     | Docker Compose + ngrok |
@@ -54,6 +54,7 @@ docker compose exec api python -m scripts.seed_knot_demo
 | Var | Notes |
 |-----|-------|
 | `K2THINK_API_KEY` | Without it the scorer falls back to a keyword heuristic so the demo still works offline. |
+| `TAVILY_API_KEY` | Optional but recommended for branded or ambiguous products that benefit from real-time lookup. |
 | `DATABASE_URL` | Required. Use your Supabase Postgres connection string with `sslmode=require`. |
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` / `CLERK_SECRET_KEY` / `CLERK_JWKS_URL` | Required for real auth. |
 | `KNOT_CLIENT_ID` / `KNOT_SECRET` / `KNOT_WEBHOOK_SECRET` | Sandbox creds. Without them, `POST /patient/knot/session` returns a stub and the demo uses manual food entry. |
@@ -112,14 +113,14 @@ Covers: rolling-score math, ADA banding, premium multiplier, 835 schema.
                                           |
                          +----------------+----------------+
                          |                |                |
-                    [KnotAPI]        [Gemini API]     [Rules engine]
+                    [KnotAPI]     [K2 Think + Tavily]   [Rules engine]
                                           |
                                   [PostgreSQL]  [Redis pub/sub]
 ```
 
 Scoring pipeline:
 1. Food event ingested (Knot webhook or manual POST).
-2. K2 Think scores each item → `{score, glycemic_impact, reasoning}`.
+2. K2 Think agent scores each item with a Think → Act → Observe loop → `{score, glycemic_impact, reasoning}`.
 3. Rules engine recomputes rolling 7-day score (exp-decay weighted) + ADA risk band.
 4. Pricing engine writes an `insurance_credits` row + a mock 835 remittance JSON.
 5. Redis pub/sub → Socket.IO fans out to patient + insurer dashboards.

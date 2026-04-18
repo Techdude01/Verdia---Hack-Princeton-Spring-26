@@ -52,7 +52,7 @@ def upgrade() -> None:
         sa.Column("gemini_risk_score", sa.Integer(), nullable=False),
         sa.Column("glycemic_impact", sa.String(8), nullable=False),
         sa.Column("reasoning", sa.Text(), nullable=False),
-        sa.Column("model_version", sa.String(64), nullable=False, server_default="gemini-2.5-flash"),
+        sa.Column("model_version", sa.String(64), nullable=False, server_default="MBZUAI-IFM/K2-Think-v2"),
         sa.Column("created_at", sa.DateTime(), server_default=sa.func.now(), nullable=False),
         sa.UniqueConstraint("food_event_id"),
     )

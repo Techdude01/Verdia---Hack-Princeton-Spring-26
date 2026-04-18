@@ -1,3 +1,4 @@
+from app.lib import llm
 from app.scoring import gemini
 
 
@@ -40,13 +41,16 @@ def test_reasoning_placeholder_is_rejected():
         raise AssertionError("Expected placeholder reasoning to be rejected")
 
 
-def test_score_food_uses_streamed_k2_response(monkeypatch):
+def test_score_food_uses_agent_final_answer(monkeypatch):
     monkeypatch.setattr(gemini.settings, "K2THINK_API_KEY", "test-key")
     monkeypatch.setattr(gemini.settings, "K2THINK_MODEL", "test-model")
     monkeypatch.setattr(
         gemini,
-        "_read_streamed_completion",
-        lambda payload: '{"metabolic_risk_score": 22, "glycemic_impact": "low", "reasoning": "High fiber and protein keep glucose response lower."}',
+        "run_agent",
+        lambda prompt, max_iterations=5: llm.AgentRunResult(
+            final_answer='{"metabolic_risk_score": 22, "glycemic_impact": "low", "reasoning": "High fiber and protein keep glucose response lower."}',
+            scratchpad="",
+        ),
     )
 
     result = gemini.score_food("Greek Yogurt Plain", quantity=1.0, profile={"baseline_A1C": 5.8})
@@ -58,7 +62,7 @@ def test_score_food_uses_streamed_k2_response(monkeypatch):
 
 def test_score_food_falls_back_when_k2_errors(monkeypatch):
     monkeypatch.setattr(gemini.settings, "K2THINK_API_KEY", "test-key")
-    monkeypatch.setattr(gemini, "_read_streamed_completion", lambda payload: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(gemini, "run_agent", lambda prompt, max_iterations=5: (_ for _ in ()).throw(RuntimeError("boom")))
 
     result = gemini.score_food("Coca-Cola 12oz")
 
@@ -71,10 +75,16 @@ def test_score_food_retries_after_placeholder_reasoning(monkeypatch):
     monkeypatch.setattr(gemini.settings, "K2THINK_MODEL", "test-model")
 
     responses = iter([
-        '{"metabolic_risk_score": 55, "glycemic_impact": "medium", "reasoning": "This food is ..."}',
-        '{"metabolic_risk_score": 61, "glycemic_impact": "medium", "reasoning": "The refined starch and portion size suggest a moderate post-meal glucose rise."}',
+        llm.AgentRunResult(
+            final_answer='{"metabolic_risk_score": 55, "glycemic_impact": "medium", "reasoning": "This food is ..."}',
+            scratchpad="",
+        ),
+        llm.AgentRunResult(
+            final_answer='{"metabolic_risk_score": 61, "glycemic_impact": "medium", "reasoning": "The refined starch and portion size suggest a moderate post-meal glucose rise."}',
+            scratchpad="",
+        ),
     ])
-    monkeypatch.setattr(gemini, "_read_streamed_completion", lambda payload: next(responses))
+    monkeypatch.setattr(gemini, "run_agent", lambda prompt, max_iterations=5: next(responses))
 
     result = gemini.score_food("French fries")
 

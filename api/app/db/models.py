@@ -49,7 +49,7 @@ class FoodScore(Base):
     gemini_risk_score: Mapped[int] = mapped_column(Integer)  # 0-100
     glycemic_impact: Mapped[str] = mapped_column(String(8))  # low | medium | high
     reasoning: Mapped[str] = mapped_column(Text)
-    model_version: Mapped[str] = mapped_column(String(64), default="gemini-2.5-flash")
+    model_version: Mapped[str] = mapped_column(String(64), default="MBZUAI-IFM/K2-Think-v2")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     food_event: Mapped[FoodEvent] = relationship(back_populates="score")

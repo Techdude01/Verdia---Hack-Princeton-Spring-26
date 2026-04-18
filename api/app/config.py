@@ -8,11 +8,11 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql+psycopg://mcb:mcb@postgres:5432/mcb"
     REDIS_URL: str = "redis://redis:6379/0"
 
-    GEMINI_API_KEY: str = ""
-    GEMINI_MODEL_SCORING: str = "gemini-2.5-flash"
     K2THINK_API_KEY: str = ""
     K2THINK_MODEL: str = "MBZUAI-IFM/K2-Think-v2"
     K2THINK_API_URL: str = "https://api.k2think.ai/v1/chat/completions"
+    TAVILY_API_KEY: str = ""
+    TAVILY_API_URL: str = "https://api.tavily.com/search"
 
     CLERK_SECRET_KEY: str = ""
     CLERK_JWT_ISSUER: str = ""

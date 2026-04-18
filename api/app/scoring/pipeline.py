@@ -1,4 +1,4 @@
-"""Orchestrates: food event -> Gemini score -> rolling score -> premium credit -> realtime push."""
+"""Orchestrates: food event -> K2 Think score -> rolling score -> premium credit -> realtime push."""
 from __future__ import annotations
 
 import json
@@ -19,7 +19,7 @@ def process_food_event(db: Session, event: models.FoodEvent) -> dict:
     """Score a new food event end-to-end and return a summary payload.
 
     Steps:
-    1. Gemini scores the food.
+    1. K2 Think scores the food.
     2. Persist FoodScore.
     3. Recompute rolling user score.
     4. Recompute insurance credit + mock 835.
