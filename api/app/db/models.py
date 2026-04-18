@@ -17,6 +17,7 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     food_events: Mapped[list["FoodEvent"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+    knot_accounts: Mapped[list["KnotAccount"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     scores: Mapped[list["UserScore"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     credits: Mapped[list["InsuranceCredit"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
@@ -26,7 +27,8 @@ class FoodEvent(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    source: Mapped[str] = mapped_column(String(16))  # knot | manual
+    source: Mapped[str] = mapped_column(String(16))  # knot | manual | seed
+    source_ref: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     sku: Mapped[str | None] = mapped_column(String(128), nullable=True)
     merchant: Mapped[str | None] = mapped_column(String(128), nullable=True)
     item_name: Mapped[str] = mapped_column(String(256))
@@ -92,3 +94,20 @@ class CohortSnapshot(Base):
     projected_claims_cents: Mapped[int] = mapped_column(Integer)
     baseline_claims_cents: Mapped[int] = mapped_column(Integer)
     mlr_delta: Mapped[float] = mapped_column(Float)
+
+
+class KnotAccount(Base):
+    __tablename__ = "knot_accounts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    merchant_id: Mapped[int] = mapped_column(Integer, index=True)
+    merchant_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    connection_status: Mapped[str] = mapped_column(String(32), default="connected")
+    sync_cursor: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_webhook_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    linked_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    raw_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+    user: Mapped[User] = relationship(back_populates="knot_accounts")

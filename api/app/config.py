@@ -10,6 +10,9 @@ class Settings(BaseSettings):
 
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL_SCORING: str = "gemini-2.5-flash"
+    K2THINK_API_KEY: str = ""
+    K2THINK_MODEL: str = "MBZUAI-IFM/K2-Think-v2"
+    K2THINK_API_URL: str = "https://api.k2think.ai/v1/chat/completions"
 
     CLERK_SECRET_KEY: str = ""
     CLERK_JWT_ISSUER: str = ""

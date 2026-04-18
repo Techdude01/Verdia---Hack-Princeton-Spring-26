@@ -14,7 +14,7 @@ Two dashboards, one system:
 |------------|-------|
 | Frontend   | Next.js 15 (App Router), TailwindCSS, Recharts, Clerk, socket.io-client |
 | Backend    | FastAPI + python-socketio, SQLAlchemy 2, Alembic |
-| AI         | Gemini (`gemini-2.5-flash`) with JSON structured output + heuristic fallback |
+| AI         | K2 Think V2 with streamed chat completions + heuristic fallback |
 | Data       | PostgreSQL 16, Redis 7 |
 | Ingestion  | KnotAPI sandbox (Transaction Link) |
 | Deploy     | Docker Compose + ngrok |
@@ -22,7 +22,7 @@ Two dashboards, one system:
 ## Quickstart
 
 ```bash
-cp .env.example .env        # fill in Gemini, Clerk, Knot keys
+cp .env.example .env        # fill in K2 Think, Clerk, Knot keys
 docker compose up --build   # postgres + redis + api + web
 ```
 
@@ -35,11 +35,17 @@ Seed demo cohort (~50 patients + 1 insurer, varied histories):
 docker compose exec api python -m scripts.seed_demo
 ```
 
+Seed Knot-style demo users with many transaction examples:
+
+```bash
+docker compose exec api python -m scripts.seed_knot_demo
+```
+
 ### Required env vars
 
 | Var | Notes |
 |-----|-------|
-| `GEMINI_API_KEY` | Without it the scorer falls back to a keyword heuristic so the demo still works offline. |
+| `K2THINK_API_KEY` | Without it the scorer falls back to a keyword heuristic so the demo still works offline. |
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` / `CLERK_SECRET_KEY` / `CLERK_JWKS_URL` | Required for real auth. |
 | `KNOT_CLIENT_ID` / `KNOT_SECRET` / `KNOT_WEBHOOK_SECRET` | Sandbox creds. Without them, `POST /patient/knot/session` returns a stub and the demo uses manual food entry. |
 
@@ -56,6 +62,12 @@ ngrok http 3000               # share this URL as the demo link
 # in another pane, for Knot webhooks:
 ngrok http 8000 --domain=...  # point Knot's dashboard webhook URL here + /webhook/knot
 ```
+
+### Knot sandbox local dev
+
+- Transaction Link test login: `user_good_transactions` / `pass_good`
+- If Knot webhooks cannot reach your laptop yet, the frontend now triggers a backend sync immediately after successful Knot authentication.
+- For full webhook-based syncs, expose the API with ngrok and set Knot's webhook to `/webhook/knot` on the API service, or `/api/knot-webhook` on the Next.js app proxy.
 
 ## Tests
 
@@ -91,7 +103,7 @@ Covers: rolling-score math, ADA banding, premium multiplier, 835 schema.
 
 Scoring pipeline:
 1. Food event ingested (Knot webhook or manual POST).
-2. Gemini scores each item → `{score, glycemic_impact, reasoning}`.
+2. K2 Think scores each item → `{score, glycemic_impact, reasoning}`.
 3. Rules engine recomputes rolling 7-day score (exp-decay weighted) + ADA risk band.
 4. Pricing engine writes an `insurance_credits` row + a mock 835 remittance JSON.
 5. Redis pub/sub → Socket.IO fans out to patient + insurer dashboards.

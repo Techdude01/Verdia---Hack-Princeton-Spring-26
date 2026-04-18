@@ -13,6 +13,7 @@ type FoodEvent = {
   score?: number | null;
   glycemic_impact?: string | null;
   reasoning?: string | null;
+  model?: string | null;
 };
 
 function impactColor(impact?: string | null) {
@@ -20,6 +21,13 @@ function impactColor(impact?: string | null) {
   if (impact === "medium") return "text-amber-400";
   if (impact === "low") return "text-emerald-400";
   return "text-slate-400";
+}
+
+function reasoningLabel(model?: string | null) {
+  if (!model) return "AI reasoning";
+  if (model === "heuristic-v1") return "Fallback reasoning";
+  if (model.includes("K2-Think")) return "K2 Think reasoning";
+  return `${model} reasoning`;
 }
 
 export function FoodLogTable({ events }: { events: FoodEvent[] }) {
@@ -63,7 +71,7 @@ export function FoodLogTable({ events }: { events: FoodEvent[] }) {
               {exp && e.reasoning && (
                 <div className="mt-2 ml-7 text-sm text-slate-300 bg-[var(--panel-2)] rounded-md p-3">
                   <div className="text-xs uppercase tracking-wider text-emerald-400 mb-1">
-                    Gemini reasoning
+                    {reasoningLabel(e.model)}
                   </div>
                   {e.reasoning}
                 </div>

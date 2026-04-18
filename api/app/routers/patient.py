@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.auth.clerk import get_current_user, require_role
 from app.db import models
 from app.db.session import get_db
-from app.ingestion import knot_client
+from app.ingestion import knot_client, webhooks
 from app.scoring import pipeline
 from app.redis_client import get_redis
 
@@ -31,6 +31,11 @@ class UserProfileUpdate(BaseModel):
     weight_kg: float | None = None
     baseline_A1C: float | None = None
     conditions: list[str] | None = None
+
+
+class KnotSyncRequest(BaseModel):
+    merchant_id: int = 19
+    merchant_name: str | None = "DoorDash"
 
 
 @router.get("/me")
@@ -98,6 +103,7 @@ def dashboard(
             "score": score.gemini_risk_score if score else None,
             "glycemic_impact": score.glycemic_impact if score else None,
             "reasoning": score.reasoning if score else None,
+            "model": score.model_version if score else None,
         })
 
     return {
@@ -187,3 +193,49 @@ async def knot_session(user: models.User = Depends(require_role("patient"))) -> 
         return await knot_client.create_session(external_user_id=user.clerk_user_id)
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Knot session failed: {e}")
+
+
+@router.post("/knot/sync")
+async def knot_sync(
+    body: KnotSyncRequest,
+    user: models.User = Depends(require_role("patient")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        result = await knot_client_sync(db, user, body.merchant_id, body.merchant_name)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Knot sync failed: {e}")
+
+    r = get_redis()
+    summaries = []
+    for event in result["events"]:
+        summary = pipeline.process_food_event(db, event)
+        summaries.append(summary)
+        if r is not None:
+            pipeline.publish_score_update(r, user.id, summary)
+
+    account = result["account"]
+    return {
+        "ok": True,
+        "merchant_id": account.merchant_id,
+        "merchant_name": account.merchant_name,
+        "connection_status": account.connection_status,
+        "transactions": result["transactions"],
+        "events": len(result["events"]),
+        "pages": result["pages"],
+        "summaries": summaries,
+    }
+
+
+async def knot_client_sync(
+    db: Session,
+    user: models.User,
+    merchant_id: int,
+    merchant_name: str | None,
+) -> dict[str, Any]:
+    return await webhooks.sync_transactions_for_merchant(
+        db,
+        user,
+        merchant_id=merchant_id,
+        merchant_name=merchant_name,
+    )

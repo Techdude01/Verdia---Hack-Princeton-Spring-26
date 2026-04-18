@@ -34,12 +34,19 @@ async def knot_webhook(
         or payload.get("user_id")
         or (payload.get("data") or {}).get("external_user_id")
     )
-    transactions = (
-        payload.get("transactions")
-        or (payload.get("data") or {}).get("transactions")
-        or []
+    merchant = payload.get("merchant") or (payload.get("data") or {}).get("merchant") or {}
+    merchant_id = merchant.get("id") if isinstance(merchant, dict) else None
+    merchant_name = merchant.get("name") if isinstance(merchant, dict) else None
+    transactions = payload.get("transactions") or (payload.get("data") or {}).get("transactions") or []
+    updated = payload.get("updated") or (payload.get("data") or {}).get("updated") or []
+    log.info(
+        "Knot webhook event=%s user=%s merchant_id=%s tx_count=%d updated_count=%d",
+        event_type,
+        external_user_id,
+        merchant_id,
+        len(transactions),
+        len(updated),
     )
-    log.info("Knot webhook event=%s user=%s tx_count=%d", event_type, external_user_id, len(transactions))
 
     if not external_user_id:
         return {"ok": True, "ignored": "no external_user_id"}
@@ -48,7 +55,33 @@ async def knot_webhook(
     if not user:
         return {"ok": True, "ignored": "unknown user"}
 
-    events = ingest.ingest_transactions(db, user, transactions)
+    if event_type == "NEW_TRANSACTIONS_AVAILABLE" and merchant_id is not None:
+        result = await ingest.sync_transactions_for_merchant(
+            db,
+            user,
+            merchant_id=merchant_id,
+            merchant_name=merchant_name,
+            webhook_payload=payload,
+        )
+        events = result["events"]
+    elif event_type == "UPDATED_TRANSACTIONS_AVAILABLE" and merchant_id is not None:
+        result = await ingest.refresh_updated_transactions(
+            db,
+            user,
+            merchant_id=merchant_id,
+            merchant_name=merchant_name,
+            transaction_ids=[str(item.get("id")) for item in updated if item.get("id")],
+            webhook_payload=payload,
+        )
+        events = result["events"]
+    else:
+        events = ingest.ingest_transactions(
+            db,
+            user,
+            transactions,
+            merchant=merchant if isinstance(merchant, dict) else None,
+        )
+
     r = get_redis()
     summaries = []
     for event in events:
