@@ -13,7 +13,7 @@ const items = [
     text: "Review your McDonald's purchase impact",
   },
   {
-    href: "/insurer#claims-impact",
+    href: "/insurer/cohort",
     title: "Insurer dashboard",
     text: "Q3 cohort risk report now available",
   },

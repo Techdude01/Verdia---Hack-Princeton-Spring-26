@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import desc
+from sqlalchemy import and_, desc, func, select
 from sqlalchemy.orm import Session
 
 from app.auth.clerk import require_role
@@ -58,27 +58,73 @@ def members(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     patients = db.query(models.User).filter(models.User.role == "patient").all()
+    patient_ids = [p.id for p in patients]
+
+    latest_scores_by_user: dict[int, tuple[float, str]] = {}
+    latest_credits_by_user: dict[int, int] = {}
+
+    if patient_ids:
+        latest_scores_subq = (
+            select(
+                models.UserScore.user_id,
+                func.max(models.UserScore.computed_at).label("latest_computed_at"),
+            )
+            .where(models.UserScore.user_id.in_(patient_ids))
+            .group_by(models.UserScore.user_id)
+            .subquery()
+        )
+        latest_scores_stmt = (
+            select(
+                models.UserScore.user_id,
+                models.UserScore.rolling_score,
+                models.UserScore.risk_band,
+            )
+            .join(
+                latest_scores_subq,
+                and_(
+                    models.UserScore.user_id == latest_scores_subq.c.user_id,
+                    models.UserScore.computed_at == latest_scores_subq.c.latest_computed_at,
+                ),
+            )
+        )
+        for user_id, rolling_score, risk_band in db.execute(latest_scores_stmt).all():
+            latest_scores_by_user[user_id] = (rolling_score, risk_band)
+
+        latest_credits_subq = (
+            select(
+                models.InsuranceCredit.user_id,
+                func.max(models.InsuranceCredit.created_at).label("latest_created_at"),
+            )
+            .where(models.InsuranceCredit.user_id.in_(patient_ids))
+            .group_by(models.InsuranceCredit.user_id)
+            .subquery()
+        )
+        latest_credits_stmt = (
+            select(
+                models.InsuranceCredit.user_id,
+                models.InsuranceCredit.adjusted_premium_cents,
+            )
+            .join(
+                latest_credits_subq,
+                and_(
+                    models.InsuranceCredit.user_id == latest_credits_subq.c.user_id,
+                    models.InsuranceCredit.created_at == latest_credits_subq.c.latest_created_at,
+                ),
+            )
+        )
+        for user_id, adjusted_premium_cents in db.execute(latest_credits_stmt).all():
+            latest_credits_by_user[user_id] = adjusted_premium_cents
+
     out = []
     for p in patients:
-        latest_score = (
-            db.query(models.UserScore)
-            .filter(models.UserScore.user_id == p.id)
-            .order_by(desc(models.UserScore.computed_at))
-            .first()
-        )
-        latest_credit = (
-            db.query(models.InsuranceCredit)
-            .filter(models.InsuranceCredit.user_id == p.id)
-            .order_by(desc(models.InsuranceCredit.created_at))
-            .first()
-        )
+        latest_score = latest_scores_by_user.get(p.id)
         out.append({
             "id": p.id,
             "email": p.email,
             "profile": p.profile_json,
-            "rolling_score": latest_score.rolling_score if latest_score else None,
-            "risk_band": latest_score.risk_band if latest_score else None,
-            "adjusted_premium_cents": latest_credit.adjusted_premium_cents if latest_credit else p.baseline_premium_cents,
+            "rolling_score": latest_score[0] if latest_score else None,
+            "risk_band": latest_score[1] if latest_score else None,
+            "adjusted_premium_cents": latest_credits_by_user.get(p.id, p.baseline_premium_cents),
             "baseline_premium_cents": p.baseline_premium_cents,
         })
     return {"items": out}

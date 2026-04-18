@@ -19,8 +19,8 @@ const NAV_LINKS: Record<AppRole, { label: string; href: string }[]> = {
     { label: "Trends", href: "/dashboard/trends" },
   ],
   insurer: [
-    { label: "Cohort", href: "/insurer#cohort" },
-    { label: "Members", href: "/insurer#members" },
+    { label: "Cohort", href: "/insurer/cohort" },
+    { label: "Members", href: "/insurer/members" },
     { label: "Claims", href: "/insurer/claims" },
   ],
 };
