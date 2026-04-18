@@ -34,8 +34,8 @@ class UserProfileUpdate(BaseModel):
 
 
 class KnotSyncRequest(BaseModel):
-    merchant_id: int = 19
-    merchant_name: str | None = "DoorDash"
+    merchant_id: int
+    merchant_name: str | None = None
 
 
 @router.get("/me")

@@ -44,8 +44,7 @@ declare global {
   }
 }
 
-const DEFAULT_TRANSACTION_LINK_MERCHANT_IDS = [19];
-
+  const DEFAULT_TRANSACTION_LINK_MERCHANT_IDS = [19, 36];
 function getKnotInstance(): KnotInstance {
   const KnotapiJS = window.KnotapiJS?.default;
   if (!KnotapiJS) {
