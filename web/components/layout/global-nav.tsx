@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { SignedIn, SignedOut, UserButton } from "@clerk/nextjs";
+import dynamic from "next/dynamic";
 import { Menu } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { usePathname } from "next/navigation";
@@ -12,11 +12,17 @@ import { RoleSwitcher } from "@/components/layout/role-switcher";
 import { LiveIndicator } from "@/components/ui/live-indicator";
 import type { AppRole } from "@/lib/verdia";
 
+const AuthCluster = dynamic(
+  () => import("@/components/layout/auth-cluster").then((m) => m.AuthCluster),
+  { ssr: false },
+);
+
 const NAV_LINKS: Record<AppRole, { label: string; href: string }[]> = {
   patient: [
     { label: "Overview", href: "/dashboard#overview" },
     { label: "Timeline", href: "/dashboard#timeline" },
     { label: "Trends", href: "/dashboard/trends" },
+    { label: "Profile", href: "/profile" },
   ],
   insurer: [
     { label: "Cohort", href: "/insurer#cohort" },
@@ -65,14 +71,7 @@ export function GlobalNav({ role }: { role: AppRole }) {
           <span className="role-badge">{role}</span>
           <RoleSwitcher role={role} />
           <LiveIndicator />
-          <SignedIn>
-            <UserButton />
-          </SignedIn>
-          <SignedOut>
-            <Link href="/sign-in" className="global-nav__link">
-              Sign in
-            </Link>
-          </SignedOut>
+          <AuthCluster />
         </div>
       </nav>
 

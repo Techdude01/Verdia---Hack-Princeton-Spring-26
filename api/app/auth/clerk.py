@@ -69,7 +69,7 @@ def _upsert_user(db: Session, clerk_user_id: str, email: Optional[str], role: st
             clerk_user_id=clerk_user_id,
             email=email,
             role=role,
-            profile_json={"age": 45, "baseline_A1C": 5.9, "conditions": ["prediabetes"]},
+            profile_json={"age": None, "baseline_A1C": None, "conditions": []},
             baseline_premium_cents=settings.DEMO_BASELINE_PREMIUM_CENTS,
         )
         db.add(user)
