@@ -1,0 +1,105 @@
+# Metabolic Circuit Breaker
+
+Verified food purchases → Gemini-scored metabolic risk → dynamic insurance pricing.
+Prevents the expensive progression **T2D → ESRD** by replacing static wellness
+discounts with real-time, verified metabolic risk pricing.
+
+Two dashboards, one system:
+- **Patient** — score gauge, food log with Gemini reasoning, premium-savings card.
+- **Insurer** — cohort risk distribution, projected claims savings, 835 remittance log.
+
+## Stack
+
+| Layer      | Choice |
+|------------|-------|
+| Frontend   | Next.js 15 (App Router), TailwindCSS, Recharts, Clerk, socket.io-client |
+| Backend    | FastAPI + python-socketio, SQLAlchemy 2, Alembic |
+| AI         | Gemini (`gemini-2.5-flash`) with JSON structured output + heuristic fallback |
+| Data       | PostgreSQL 16, Redis 7 |
+| Ingestion  | KnotAPI sandbox (Transaction Link) |
+| Deploy     | Docker Compose + ngrok |
+
+## Quickstart
+
+```bash
+cp .env.example .env        # fill in Gemini, Clerk, Knot keys
+docker compose up --build   # postgres + redis + api + web
+```
+
+- Web: http://localhost:3000
+- API: http://localhost:8000  (health at `/health`, docs at `/docs`)
+
+Seed demo cohort (~50 patients + 1 insurer, varied histories):
+
+```bash
+docker compose exec api python -m scripts.seed_demo
+```
+
+### Required env vars
+
+| Var | Notes |
+|-----|-------|
+| `GEMINI_API_KEY` | Without it the scorer falls back to a keyword heuristic so the demo still works offline. |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` / `CLERK_SECRET_KEY` / `CLERK_JWKS_URL` | Required for real auth. |
+| `KNOT_CLIENT_ID` / `KNOT_SECRET` / `KNOT_WEBHOOK_SECRET` | Sandbox creds. Without them, `POST /patient/knot/session` returns a stub and the demo uses manual food entry. |
+
+### Role assignment
+
+Set a user's `public_metadata.role` in Clerk to `"patient"` or `"insurer"` (via Clerk
+Dashboard, or the backend SDK). The backend mirrors this into the `users` table on first
+API call.
+
+### Expose webhook + frontend via ngrok (demo day)
+
+```bash
+ngrok http 3000               # share this URL as the demo link
+# in another pane, for Knot webhooks:
+ngrok http 8000 --domain=...  # point Knot's dashboard webhook URL here + /webhook/knot
+```
+
+## Tests
+
+```bash
+docker compose exec api pytest
+```
+
+Covers: rolling-score math, ADA banding, premium multiplier, 835 schema.
+
+## Demo script
+
+1. `docker compose up --build` → wait for migrations.
+2. `docker compose exec api python -m scripts.seed_demo` → populate cohort.
+3. Open http://localhost:3000 → sign in as the **patient** user.
+4. `Link purchases via Knot` (or log a food manually via the form).
+5. Score gauge animates via WebSocket → premium card updates live.
+6. Switch to **insurer** account → cohort heatmap, MLR chart, projected savings, 835 log.
+7. Back to patient, add "Coke 12-pack" → watch score rise, premium adjust upward live.
+
+## Architecture
+
+```
+  [Clerk Auth]
+       |
+  [Next.js Frontend]  ← WebSocket →  [FastAPI + Socket.IO]
+                                          |
+                         +----------------+----------------+
+                         |                |                |
+                    [KnotAPI]        [Gemini API]     [Rules engine]
+                                          |
+                                  [PostgreSQL]  [Redis pub/sub]
+```
+
+Scoring pipeline:
+1. Food event ingested (Knot webhook or manual POST).
+2. Gemini scores each item → `{score, glycemic_impact, reasoning}`.
+3. Rules engine recomputes rolling 7-day score (exp-decay weighted) + ADA risk band.
+4. Pricing engine writes an `insurance_credits` row + a mock 835 remittance JSON.
+5. Redis pub/sub → Socket.IO fans out to patient + insurer dashboards.
+
+## Roadmap (not built; pitch only)
+
+- Edge CV verification of consumption (smart-bin)
+- ZK proof of healthy compliance
+- Vector DB for nutrition-embedding generalization
+- React Native mobile app
+- Real EDI 835 transmission to clearinghouses

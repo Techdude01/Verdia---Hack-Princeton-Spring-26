@@ -1,0 +1,189 @@
+"""Patient-facing API: dashboard summary, food log, manual add, Knot session."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import desc
+from sqlalchemy.orm import Session
+
+from app.auth.clerk import get_current_user, require_role
+from app.db import models
+from app.db.session import get_db
+from app.ingestion import knot_client
+from app.scoring import pipeline
+from app.redis_client import get_redis
+
+router = APIRouter(prefix="/patient", tags=["patient"])
+
+
+class ManualFoodEvent(BaseModel):
+    item_name: str = Field(min_length=1, max_length=255)
+    quantity: float = 1.0
+    merchant: str | None = None
+    sku: str | None = None
+
+
+class UserProfileUpdate(BaseModel):
+    age: int | None = None
+    weight_kg: float | None = None
+    baseline_A1C: float | None = None
+    conditions: list[str] | None = None
+
+
+@router.get("/me")
+def get_me(user: models.User = Depends(get_current_user)) -> dict[str, Any]:
+    return {
+        "id": user.id,
+        "clerk_user_id": user.clerk_user_id,
+        "email": user.email,
+        "role": user.role,
+        "profile": user.profile_json,
+        "baseline_premium_cents": user.baseline_premium_cents,
+    }
+
+
+@router.patch("/me/profile")
+def update_profile(
+    body: UserProfileUpdate,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    profile = dict(user.profile_json or {})
+    for k, v in body.model_dump(exclude_unset=True).items():
+        if v is not None:
+            profile[k] = v
+    user.profile_json = profile
+    db.commit()
+    db.refresh(user)
+    return {"profile": user.profile_json}
+
+
+@router.get("/dashboard")
+def dashboard(
+    user: models.User = Depends(require_role("patient")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    latest_score = (
+        db.query(models.UserScore)
+        .filter(models.UserScore.user_id == user.id)
+        .order_by(desc(models.UserScore.computed_at))
+        .first()
+    )
+    latest_credit = (
+        db.query(models.InsuranceCredit)
+        .filter(models.InsuranceCredit.user_id == user.id)
+        .order_by(desc(models.InsuranceCredit.created_at))
+        .first()
+    )
+    recent_events = (
+        db.query(models.FoodEvent)
+        .filter(models.FoodEvent.user_id == user.id)
+        .order_by(desc(models.FoodEvent.occurred_at))
+        .limit(20)
+        .all()
+    )
+    event_payload = []
+    for e in recent_events:
+        score = e.score
+        event_payload.append({
+            "id": e.id,
+            "item_name": e.item_name,
+            "merchant": e.merchant,
+            "quantity": e.quantity,
+            "source": e.source,
+            "occurred_at": e.occurred_at.isoformat(),
+            "score": score.gemini_risk_score if score else None,
+            "glycemic_impact": score.glycemic_impact if score else None,
+            "reasoning": score.reasoning if score else None,
+        })
+
+    return {
+        "user": {
+            "id": user.id,
+            "email": user.email,
+            "profile": user.profile_json,
+            "baseline_premium_cents": user.baseline_premium_cents,
+        },
+        "rolling": {
+            "score": latest_score.rolling_score if latest_score else 50.0,
+            "risk_band": latest_score.risk_band if latest_score else "normal",
+            "computed_at": latest_score.computed_at.isoformat() if latest_score else None,
+        },
+        "premium": {
+            "baseline_cents": user.baseline_premium_cents,
+            "adjusted_cents": latest_credit.adjusted_premium_cents if latest_credit else user.baseline_premium_cents,
+            "credit_cents": latest_credit.credit_cents if latest_credit else 0,
+        },
+        "events": event_payload,
+    }
+
+
+@router.get("/trends")
+def trends(
+    days: int = 30,
+    user: models.User = Depends(require_role("patient")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    since = datetime.utcnow() - timedelta(days=days)
+    scores = (
+        db.query(models.UserScore)
+        .filter(models.UserScore.user_id == user.id)
+        .filter(models.UserScore.computed_at >= since)
+        .order_by(models.UserScore.computed_at)
+        .all()
+    )
+    credits = (
+        db.query(models.InsuranceCredit)
+        .filter(models.InsuranceCredit.user_id == user.id)
+        .filter(models.InsuranceCredit.created_at >= since)
+        .order_by(models.InsuranceCredit.created_at)
+        .all()
+    )
+    return {
+        "scores": [
+            {"t": s.computed_at.isoformat(), "score": s.rolling_score, "band": s.risk_band}
+            for s in scores
+        ],
+        "premiums": [
+            {"t": c.created_at.isoformat(), "adjusted_cents": c.adjusted_premium_cents}
+            for c in credits
+        ],
+    }
+
+
+@router.post("/food")
+def add_food(
+    body: ManualFoodEvent,
+    user: models.User = Depends(require_role("patient")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    event = models.FoodEvent(
+        user_id=user.id,
+        source="manual",
+        sku=body.sku,
+        merchant=body.merchant,
+        item_name=body.item_name,
+        quantity=body.quantity,
+        occurred_at=datetime.utcnow(),
+        raw_json={"manual": True},
+    )
+    db.add(event)
+    db.commit()
+    db.refresh(event)
+
+    summary = pipeline.process_food_event(db, event)
+    r = get_redis()
+    if r is not None:
+        pipeline.publish_score_update(r, user.id, summary)
+    return summary
+
+
+@router.post("/knot/session")
+async def knot_session(user: models.User = Depends(require_role("patient"))) -> dict[str, Any]:
+    try:
+        return await knot_client.create_session(external_user_id=user.clerk_user_id)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Knot session failed: {e}")

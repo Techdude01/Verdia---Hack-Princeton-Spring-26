@@ -1,0 +1,28 @@
+from functools import lru_cache
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    DATABASE_URL: str = "postgresql+psycopg://mcb:mcb@postgres:5432/mcb"
+    REDIS_URL: str = "redis://redis:6379/0"
+
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL_SCORING: str = "gemini-2.5-flash"
+
+    CLERK_SECRET_KEY: str = ""
+    CLERK_JWT_ISSUER: str = ""
+    CLERK_JWKS_URL: str = ""
+
+    KNOT_CLIENT_ID: str = ""
+    KNOT_SECRET: str = ""
+    KNOT_ENV: str = "development"
+    KNOT_WEBHOOK_SECRET: str = ""
+
+    DEMO_BASELINE_PREMIUM_CENTS: int = 42000
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
