@@ -76,6 +76,34 @@ Socket events:
 - `score_update`
 - `cohort_member_update`
 
+## Architecture Diagram
+```mermaid
+%%{init: {"flowchart": {"curve": "linear", "nodeSpacing": 40, "rankSpacing": 55}} }%%
+flowchart TB
+  U[Users: Patient / Insurer] --> W[Frontend: Next.js 15 + Clerk]
+  W -->|REST API + Socket.IO| A[Backend: FastAPI + python-socketio]
+  A -->|score_update, cohort_member_update| W
+
+  subgraph Providers["Providers & Integrations"]
+    C[Clerk Auth]
+    K[Knot API]
+    AI[K2 Think + Tavily]
+  end
+
+  subgraph Data["Data Layer"]
+    P[(PostgreSQL)]
+    R[(Redis pub/sub)]
+  end
+
+  W -->|Auth session| C
+  C -->|JWT / JWKS| A
+  K -->|Transaction webhook| A
+  A -->|Food scoring requests| AI
+  A --> P
+  A --> R
+  R -->|Realtime fanout| A
+```
+
 ## Project Structure
 ```text
 api/
