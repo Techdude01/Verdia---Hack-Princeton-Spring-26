@@ -3,7 +3,16 @@
 import { useCallback } from "react";
 import { useAuth } from "@clerk/nextjs";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+function resolveApiUrl() {
+  const configured = process.env.NEXT_PUBLIC_API_URL?.trim();
+  if (configured) return configured;
+
+  if (typeof window !== "undefined") {
+    return `${window.location.protocol}//${window.location.hostname}:8000`;
+  }
+
+  return "http://localhost:8000";
+}
 
 export function useApi() {
   const { getToken, userId } = useAuth();
@@ -28,7 +37,7 @@ export function useApi() {
       const role = path.startsWith("/insurer") ? "insurer" : "patient";
       headers.set("X-Demo-User", `${demoId}:${role}:demo@example.com`);
       headers.set("Content-Type", "application/json");
-      const res = await fetch(`${API_URL}${path}`, { ...init, headers });
+      const res = await fetch(`${resolveApiUrl()}${path}`, { ...init, headers });
       if (!res.ok) {
         const text = await res.text();
         throw new Error(`${res.status} ${res.statusText}: ${text}`);
@@ -41,4 +50,4 @@ export function useApi() {
   return { request, userId };
 }
 
-export const API_BASE = API_URL;
+export const API_BASE = resolveApiUrl();

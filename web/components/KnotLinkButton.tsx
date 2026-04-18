@@ -196,11 +196,11 @@ export function KnotLinkButton() {
         </div>
       </div>
 
-      <div className="mt-5 rounded-[20px] border border-dashed border-[var(--color-border)] bg-white/60 p-4">
+      <div className="mt-5 flex flex-col gap-3">
         <div className="text-sm text-[var(--color-ink-soft)]">
-          The sync option is best when you want purchases to appear automatically.
+          Best if you want purchases to appear automatically.
         </div>
-        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <button
             onClick={link}
             disabled={loading}

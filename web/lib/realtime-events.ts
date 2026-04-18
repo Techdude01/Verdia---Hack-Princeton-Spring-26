@@ -1,5 +1,5 @@
-export const LIVE_STATUS_EVENT = "mcb:live-status";
-export const LIVE_PULSE_EVENT = "mcb:live-pulse";
+export const LIVE_STATUS_EVENT = "verdia:live-status";
+export const LIVE_PULSE_EVENT = "verdia:live-pulse";
 
 type LiveStatus = "connected" | "connecting" | "disconnected";
 

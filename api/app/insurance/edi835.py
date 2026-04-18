@@ -32,7 +32,7 @@ def generate(
         "transaction_type": "835",
         "interchange_control_number": control_number,
         "envelope": {
-            "sender_id": "MCB-PAYER-001",
+            "sender_id": "VERDIA-PAYER-001",
             "receiver_id": f"MEMBER-{user.id:08d}",
             "date": datetime.utcnow().strftime("%Y%m%d"),
             "time": datetime.utcnow().strftime("%H%M"),
@@ -44,7 +44,7 @@ def generate(
             "direction": "credit_to_member" if credit_cents >= 0 else "debit_to_member",
         },
         "claim": {
-            "claim_id": f"MCB-{control_number}",
+            "claim_id": f"V-{control_number}",
             "status_code": "1",  # primary
             "total_charge_cents": user.baseline_premium_cents,
             "total_paid_cents": adjusted_premium_cents,
@@ -57,7 +57,7 @@ def generate(
                 {
                     "group_code": "CO",
                     "reason_code": "45",
-                    "description": "Metabolic Circuit Breaker preventive-care credit",
+                    "description": "Verdia preventive-care credit",
                     "amount_cents": credit_cents,
                 }
             ],

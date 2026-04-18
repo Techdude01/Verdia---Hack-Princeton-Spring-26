@@ -14,7 +14,7 @@ import { RiskGauge } from "@/components/ui/risk-gauge";
 import { ScoreExplainCard } from "@/components/ui/score-explain-card";
 import { StructuralButton } from "@/components/ui/structural-button";
 import { TrendChart } from "@/components/ui/trend-chart";
-import { buildPreviewTrend, type FoodEvent, type InsurerMember } from "@/lib/mcb";
+import { buildPreviewTrend, type FoodEvent, type InsurerMember } from "@/lib/verdia";
 
 const PREVIEW_EVENTS: FoodEvent[] = [
   {
@@ -54,7 +54,7 @@ const PREVIEW_EVENTS: FoodEvent[] = [
 
 const PREVIEW_MEMBERS: InsurerMember[] = Array.from({ length: 49 }, (_, index) => ({
   id: index + 1,
-  email: `member-${index + 1}@mcb.demo`,
+  email: `member-${index + 1}@verdia.demo`,
   profile: { department: ["Care", "Ops", "Finance"][index % 3] },
   rolling_score: 32 + ((index * 7) % 42),
   risk_band: index % 7 === 0 ? "diabetic" : index % 3 === 0 ? "prediabetic" : "normal",
@@ -99,7 +99,7 @@ export default function Home() {
       <PageTransition>
         <section className="hero-section" id="overview">
           <div className="hero-copy">
-            <div className="hero-overline">Metabolic Circuit Breaker</div>
+            <div className="hero-overline">Verdia</div>
             <motion.h1
               className="hero-title"
               initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
@@ -232,7 +232,7 @@ export default function Home() {
         <section className="landing-section">
           <div className="glass-card quote-card span-wide">
             <p className="quote-copy">
-              “Metabolic Circuit Breaker gave us a way to connect daily nutrition behavior to premium strategy
+              “Verdia gave us a way to connect daily nutrition behavior to premium strategy
               without making the member experience punitive or opaque.”
             </p>
             <div className="card-copy">

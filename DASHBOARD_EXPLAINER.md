@@ -8,7 +8,7 @@ That toast/popup is from **Clerk** — the third-party authentication service th
 - **View real-time data** — see sign-in activity, user profiles, and usage analytics.
 - **Expand your authentication toolkit** — enable MFA (multi-factor auth) or Passkeys, customize your JWT claims, and configure webhooks.
 
-This is entirely Clerk's onboarding flow; it is not part of the MCB app logic itself. You can dismiss it safely.
+This is entirely Clerk's onboarding flow; it is not part of the Verdia app logic itself. You can dismiss it safely.
 
 ---
 
@@ -20,7 +20,7 @@ The insurer's main win metric.
 
 **How it's computed** (`api/app/insurance/mlr.py`):
 
-1. Every patient has a `baseline_A1C` stored in their profile. That A1C maps them to a **baseline risk band** (normal / prediabetic / diabetic) *before* MCB.
+1. Every patient has a `baseline_A1C` stored in their profile. That A1C maps them to a **baseline risk band** (normal / prediabetic / diabetic) *before* Verdia.
 2. Each band has a fixed annual medical cost constant (calibrated loosely against CDC/ADA numbers):
    - Normal → $5,500 / year
    - Prediabetic → $9,000 / year
@@ -29,7 +29,7 @@ The insurer's main win metric.
 4. **Projected claims** = same sum, but using the *rolling-score-adjusted* band (i.e., what band Gemini's scoring puts them in *today* after food behavior is factored in).
 5. **Savings** = baseline claims − projected claims.
 
-A negative number like `-$74,000` means MCB's risk-aware pricing is projected to *reduce* total annual claims by $74k versus if nothing changed. The insurer pays out less.
+A negative number like `-$74,000` means Verdia's risk-aware pricing is projected to *reduce* total annual claims by $74k versus if nothing changed. The insurer pays out less.
 
 ---
 
@@ -62,14 +62,14 @@ MLR_delta     = (baseline_MLR - projected_MLR) × 100   [in percentage points]
 
 A notional premium of $6,000/year per member is used (the app doesn't have real premium data, so this is a stand-in for demo purposes).
 
-`−24.67pp` means: with MCB active, the insurer's projected MLR drops by ~25 percentage points versus the no-program baseline. That's a large improvement in profitability — the insurer is spending significantly less on claims relative to premiums collected.
+`−24.67pp` means: with Verdia active, the insurer's projected MLR drops by ~25 percentage points versus the no-program baseline. That's a large improvement in profitability — the insurer is spending significantly less on claims relative to premiums collected.
 
-The chart on the right ("Projected Annual Claims") visualizes this: the left bar is baseline claims, the right bar is projected claims with MCB. The right bar being *taller* in the screenshot means projected claims are actually *higher* in this seeded dataset — which would produce a negative savings number, consistent with the `-$74,000` figure shown (the insurer is projected to pay more, not less, with this particular seeded cohort's current scores).
+The chart on the right ("Projected Annual Claims") visualizes this: the left bar is baseline claims, the right bar is projected claims with Verdia. The right bar being *taller* in the screenshot means projected claims are actually *higher* in this seeded dataset — which would produce a negative savings number, consistent with the `-$74,000` figure shown (the insurer is projected to pay more, not less, with this particular seeded cohort's current scores).
 
 ---
 
 ## "Static Route" and the Lightning Bolt Button
 
-The **lightning bolt** icon in the bottom-left of the screen is the **Claude Code** (or VS Code extension) UI element — it is **not** part of the MCB application. It's the icon for the Claude Code assistant running in your editor.
+The **lightning bolt** icon in the bottom-left of the screen is the **Claude Code** (or VS Code extension) UI element — it is **not** part of the Verdia application. It's the icon for the Claude Code assistant running in your editor.
 
 A **static route** in Next.js means a page/route that is pre-rendered at build time rather than on each request. In this app, routes like `/insurer` are **dynamic** (they fetch live data from the API), not static. If you saw "static route" in a build log or error, it typically means Next.js detected that a page could be pre-rendered but found a dynamic data dependency (like `useApi`) that prevents it.

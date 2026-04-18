@@ -5,21 +5,19 @@ export function LogoMark({ className = "h-7 w-7" }: { className?: string }) {
       viewBox="0 0 64 64"
       fill="none"
       role="img"
-      aria-labelledby="mcb-logo-title mcb-logo-desc"
+      aria-labelledby="verdia-logo-title verdia-logo-desc"
     >
-      <title id="mcb-logo-title">Metabolic Circuit Breaker mark</title>
-      <desc id="mcb-logo-desc">
-        A geometric MCB monogram built from sharp modular paths.
+      <title id="verdia-logo-title">Verdia mark</title>
+      <desc id="verdia-logo-desc">
+        A geometric V monogram.
       </desc>
       <rect x="8" y="8" width="48" height="48" rx="12" className="fill-accent/10 stroke-accent" />
       <path
-        d="M16 44V20h8l8 11 8-11h8v24h-8V32l-8 10-8-10v12h-8Z"
+        d="M16 20h8l8 16 8-16h8L36 44h-8L16 20Z"
         className="fill-none stroke-accent"
         strokeWidth="3.5"
         strokeLinejoin="miter"
       />
-      <path d="M46 20v24" className="stroke-accent" strokeWidth="3.5" />
-      <path d="M46 32h8" className="stroke-accent" strokeWidth="3.5" />
     </svg>
   );
 }

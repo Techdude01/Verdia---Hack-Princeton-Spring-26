@@ -1,4 +1,4 @@
-# Metabolic Circuit Breaker
+# Verdia
 
 Verified food purchases → K2 Think agent-scored metabolic risk → dynamic insurance pricing.
 Prevents the expensive progression **T2D → ESRD** by replacing static wellness

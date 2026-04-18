@@ -10,7 +10,7 @@ import {
   YAxis,
 } from "recharts";
 
-import type { RiskLevel } from "@/lib/mcb";
+import type { RiskLevel } from "@/lib/verdia";
 
 function riskColor(level: RiskLevel) {
   if (level === "low") return "var(--risk-low)";

@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils";
-import type { RiskLevel } from "@/lib/mcb";
+import type { RiskLevel } from "@/lib/verdia";
 
 export function RiskBadge({ level, label }: { level: RiskLevel; label?: string }) {
   return (

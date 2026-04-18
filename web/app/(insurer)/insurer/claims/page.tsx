@@ -6,7 +6,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import { PageTransition } from "@/components/layout/page-transition";
 import { useApi } from "@/lib/api";
-import { ClaimRecord, formatCurrency, formatTimestamp } from "@/lib/mcb";
+import { ClaimRecord, formatCurrency, formatTimestamp } from "@/lib/verdia";
 import Link from "next/link";
 
 export default function ClaimsPage() {
@@ -70,7 +70,9 @@ export default function ClaimsPage() {
                       >
                         {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                         <div>
-                          <div className="font-medium text-ink">MCB-{claim.edi835?.interchange_control_number ?? claim.id}</div>
+                          <div className="font-medium text-ink">
+                            V-{String(claim.edi835?.interchange_control_number ?? claim.id)}
+                          </div>
                           <div className="card-copy">
                             {claim.member_email || `member-${claim.member_id}`} · {formatTimestamp(claim.created_at)}
                           </div>

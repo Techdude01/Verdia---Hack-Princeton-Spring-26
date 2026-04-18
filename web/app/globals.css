@@ -2,26 +2,26 @@
 @import "tailwindcss";
 
 @font-face {
-  font-family: "MCB Display";
+  font-family: "Verdia Display";
   src: local("PP Formula SemiExtended Bold"), local("PP Formula"), local("Bebas Neue");
   font-display: swap;
 }
 
 @font-face {
-  font-family: "MCB Body";
+  font-family: "Verdia Body";
   src: local("GT Cinetype"), local("DM Sans"), local("Aptos");
   font-display: swap;
 }
 
 @font-face {
-  font-family: "MCB Editorial";
+  font-family: "Verdia Editorial";
   src: local("PP Editorial New Ultralight Italic"), local("Cormorant Garamond Italic");
   font-style: italic;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "MCB Mono";
+  font-family: "Verdia Mono";
   src: local("JetBrains Mono"), local("IBM Plex Mono"), local("Menlo");
   font-display: swap;
 }
@@ -48,10 +48,10 @@
   --accent-glow: rgba(79, 70, 229, 0.14);
   --accent-soft: rgba(79, 70, 229, 0.08);
 
-  --font-display: "MCB Display", "Bebas Neue", sans-serif;
-  --font-body: "MCB Body", "DM Sans", system-ui, sans-serif;
-  --font-editorial: "MCB Editorial", "Cormorant Garamond", serif;
-  --font-mono: "MCB Mono", "JetBrains Mono", monospace;
+  --font-display: "Verdia Display", "Bebas Neue", sans-serif;
+  --font-body: "Verdia Body", "DM Sans", system-ui, sans-serif;
+  --font-editorial: "Verdia Editorial", "Cormorant Garamond", serif;
+  --font-mono: "Verdia Mono", "JetBrains Mono", monospace;
 
   --grid-columns: 12;
   --content-max-width: 1280px;

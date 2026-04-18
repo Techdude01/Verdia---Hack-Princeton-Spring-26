@@ -4,7 +4,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 ## Project Overview
 
-**Metabolic Circuit Breaker** — a hackathon app that ties verified food-purchase data to real-time metabolic risk scoring and dynamic insurance premium pricing. Two dashboards: patient (score gauge + food log) and insurer (cohort heatmap + claims log).
+**Verdia** — a hackathon app that ties verified food-purchase data to real-time metabolic risk scoring and dynamic insurance premium pricing. Two dashboards: patient (score gauge + food log) and insurer (cohort heatmap + claims log).
 
 ## Commands
 

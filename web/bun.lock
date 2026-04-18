@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "mcb-web",
+      "name": "verdia-web",
       "dependencies": {
         "@clerk/nextjs": "^6.12.0",
         "clsx": "^2.1.1",

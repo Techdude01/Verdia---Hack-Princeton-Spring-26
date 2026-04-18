@@ -3,7 +3,7 @@
 import { createContext, ReactNode, useContext, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 
-import type { RiskLevel } from "@/lib/mcb";
+import type { RiskLevel } from "@/lib/verdia";
 
 type ToastTone = RiskLevel | "info";
 

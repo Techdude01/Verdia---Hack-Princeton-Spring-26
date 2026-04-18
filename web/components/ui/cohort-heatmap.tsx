@@ -1,7 +1,7 @@
 "use client";
 
-import type { InsurerMember } from "@/lib/mcb";
-import { cnRiskFromBand, premiumDelta } from "@/lib/mcb";
+import type { InsurerMember } from "@/lib/verdia";
+import { cnRiskFromBand, premiumDelta } from "@/lib/verdia";
 
 export function CohortHeatmap({
   members,

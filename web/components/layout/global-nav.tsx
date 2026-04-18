@@ -10,7 +10,7 @@ import { useState } from "react";
 import { LogoMark } from "@/components/layout/logo-mark";
 import { RoleSwitcher } from "@/components/layout/role-switcher";
 import { LiveIndicator } from "@/components/ui/live-indicator";
-import type { AppRole } from "@/lib/mcb";
+import type { AppRole } from "@/lib/verdia";
 
 const NAV_LINKS: Record<AppRole, { label: string; href: string }[]> = {
   patient: [

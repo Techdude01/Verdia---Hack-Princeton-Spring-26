@@ -14,9 +14,9 @@ web-bun:
 dev: dev-bun
 
 dev-npm:
-	start "MCB API" cmd /k "cd api && uvicorn app.main:socket_app --reload --host 0.0.0.0 --port 8000 --env-file ../.env"
-	start "MCB Web" cmd /k "cd web && npm run dev"
+	start "Verdia API" cmd /k "cd api && uvicorn app.main:socket_app --reload --host 0.0.0.0 --port 8000 --env-file ../.env"
+	start "Verdia Web" cmd /k "cd web && npm run dev"
 
 dev-bun:
-	start "MCB API" cmd /k "cd api && uvicorn app.main:socket_app --reload --host 0.0.0.0 --port 8000 --env-file ../.env"
-	start "MCB Web" cmd /k "cd web && bun run dev"
+	start "Verdia API" cmd /k "cd api && uvicorn app.main:socket_app --reload --host 0.0.0.0 --port 8000 --env-file ../.env"
+	start "Verdia Web" cmd /k "cd web && bun run dev"

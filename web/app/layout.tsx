@@ -8,7 +8,7 @@ import { Providers } from "@/components/providers";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Metabolic Circuit Breaker",
+  title: "Verdia",
   description: "A healthcare-fintech dashboard linking food purchases, metabolic risk, and premium adjustments.",
 };
 

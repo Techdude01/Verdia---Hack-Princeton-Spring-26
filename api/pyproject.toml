@@ -1,7 +1,7 @@
 [project]
-name = "mcb-api"
+name = "verdia-api"
 version = "0.1.0"
-description = "Metabolic Circuit Breaker backend"
+description = "Verdia backend"
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.115",

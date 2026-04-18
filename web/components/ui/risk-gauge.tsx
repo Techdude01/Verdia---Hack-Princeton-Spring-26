@@ -5,7 +5,7 @@ import { motion, useMotionValue, useReducedMotion, useSpring } from "framer-moti
 
 import { AnimatedNumber } from "@/components/ui/animated-number";
 import { RiskBadge } from "@/components/ui/risk-badge";
-import { cnRiskFromBand, riskFromScore } from "@/lib/mcb";
+import { cnRiskFromBand, riskFromScore } from "@/lib/verdia";
 
 const GAUGE_PATH = "M 30 160 A 130 130 0 0 1 290 160";
 const SEGMENTS = [

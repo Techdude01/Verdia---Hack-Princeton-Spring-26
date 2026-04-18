@@ -3,7 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 
-import type { AppRole } from "@/lib/mcb";
+import type { AppRole } from "@/lib/verdia";
 
 export function RoleSwitcher({ role }: { role: AppRole }) {
   const pathname = usePathname();

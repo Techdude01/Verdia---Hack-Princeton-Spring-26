@@ -8,7 +8,7 @@ import { PageTransition } from "@/components/layout/page-transition";
 import { StructuralButton } from "@/components/ui/structural-button";
 import { TrendChart } from "@/components/ui/trend-chart";
 import { useApi } from "@/lib/api";
-import { formatCurrency, PatientTrendResponse, toChartSeries, toPremiumSeries } from "@/lib/mcb";
+import { formatCurrency, PatientTrendResponse, toChartSeries, toPremiumSeries } from "@/lib/verdia";
 
 export default function TrendsPage() {
   const { request } = useApi();

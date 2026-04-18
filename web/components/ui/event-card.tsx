@@ -4,8 +4,8 @@ import { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { motion } from "framer-motion";
 
-import type { FoodEvent } from "@/lib/mcb";
-import { deltaFromScore, formatTimestamp, riskFromScore } from "@/lib/mcb";
+import type { FoodEvent } from "@/lib/verdia";
+import { deltaFromScore, formatTimestamp, riskFromScore } from "@/lib/verdia";
 
 function merchantInitials(value?: string | null) {
   if (!value) return "MC";

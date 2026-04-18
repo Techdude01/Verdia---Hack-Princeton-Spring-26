@@ -9,7 +9,7 @@ import {
   PatientDashboardResponse,
   PatientTrendResponse,
   toChartSeries,
-} from "@/lib/mcb";
+} from "@/lib/verdia";
 import { AppShell } from "@/components/layout/app-shell";
 import { PageTransition } from "@/components/layout/page-transition";
 import { AnimatedNumber } from "@/components/ui/animated-number";

@@ -16,7 +16,7 @@ import {
   groupBandCounts,
   InsurerMember,
   premiumDelta,
-} from "@/lib/mcb";
+} from "@/lib/verdia";
 import { emitLivePulse, emitLiveStatus } from "@/lib/realtime-events";
 import { useSocket } from "@/lib/socket";
 import { AnimatePresence, motion } from "framer-motion";

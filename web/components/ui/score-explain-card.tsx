@@ -1,4 +1,4 @@
-import { buildContributionFactors, type FoodEvent } from "@/lib/mcb";
+import { buildContributionFactors, type FoodEvent } from "@/lib/verdia";
 
 export function ScoreExplainCard({ events }: { events: FoodEvent[] }) {
   const factors = buildContributionFactors(events);
