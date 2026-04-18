@@ -26,11 +26,19 @@ class ManualFoodEvent(BaseModel):
     sku: str | None = None
 
 
+_DIABETES_STATUS_MAP = {
+    "normal": {"baseline_A1C": 5.2, "conditions": []},
+    "prediabetes": {"baseline_A1C": 6.0, "conditions": ["prediabetes"]},
+    "diabetes": {"baseline_A1C": 7.2, "conditions": ["T2D"]},
+}
+
+
 class UserProfileUpdate(BaseModel):
     age: int | None = None
     weight_kg: float | None = None
     baseline_A1C: float | None = None
     conditions: list[str] | None = None
+    diabetes_status: str | None = None  # "normal" | "prediabetes" | "diabetes"
 
 
 class KnotSyncRequest(BaseModel):
@@ -57,7 +65,15 @@ def update_profile(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     profile = dict(user.profile_json or {})
-    for k, v in body.model_dump(exclude_unset=True).items():
+    updates = body.model_dump(exclude_unset=True)
+    diabetes_status = updates.pop("diabetes_status", None)
+    if diabetes_status is not None:
+        mapped = _DIABETES_STATUS_MAP.get(diabetes_status)
+        if mapped is None:
+            raise HTTPException(status_code=422, detail=f"diabetes_status must be one of: {list(_DIABETES_STATUS_MAP)}")
+        updates.setdefault("baseline_A1C", mapped["baseline_A1C"])
+        updates.setdefault("conditions", mapped["conditions"])
+    for k, v in updates.items():
         if v is not None:
             profile[k] = v
     user.profile_json = profile

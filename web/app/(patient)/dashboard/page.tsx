@@ -21,6 +21,7 @@ import { useToast } from "@/components/ui/toast-provider";
 import { StructuralButton } from "@/components/ui/structural-button";
 import { ManualFoodForm } from "@/components/ManualFoodForm";
 import { KnotLinkButton } from "@/components/KnotLinkButton";
+import { ProfileSetupModal } from "@/components/ProfileSetupModal";
 import { AnimatePresence } from "framer-motion";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -128,8 +129,16 @@ export default function PatientDashboard() {
 
   const visibleEvents = filteredEvents.slice(0, visibleCount);
 
+  const profileIncomplete =
+    state != null &&
+    (state.dashboard.user.profile == null ||
+      state.dashboard.user.profile.age == null);
+
   return (
     <AppShell role="patient">
+      {profileIncomplete ? (
+        <ProfileSetupModal onComplete={loadDashboard} />
+      ) : null}
       <PageTransition>
         {!state ? <PatientDashboardSkeleton /> : null}
 
