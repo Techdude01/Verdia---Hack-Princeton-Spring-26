@@ -1,26 +1,42 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useState } from "react";
 import { io, Socket } from "socket.io-client";
 
 const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000";
 
+export type SocketStatus = "connecting" | "connected" | "disconnected";
+
 export function useSocket(auth: { user_id?: number | string; role?: string } | null) {
-  const ref = useRef<Socket | null>(null);
+  const [socket, setSocket] = useState<Socket | null>(null);
+  const [status, setStatus] = useState<SocketStatus>(auth?.user_id ? "connecting" : "disconnected");
 
   useEffect(() => {
-    if (!auth?.user_id) return;
-    const s = io(WS_URL, {
+    if (!auth?.user_id) {
+      setSocket(null);
+      setStatus("disconnected");
+      return;
+    }
+
+    const current = io(WS_URL, {
       path: "/socket.io",
       transports: ["websocket"],
       auth,
     });
-    ref.current = s;
-    return () => {
-      s.disconnect();
-      ref.current = null;
-    };
-  }, [auth?.user_id, auth?.role]);
 
-  return ref;
+    setSocket(current);
+    setStatus("connecting");
+
+    current.on("connect", () => setStatus("connected"));
+    current.on("disconnect", () => setStatus("disconnected"));
+    current.on("connect_error", () => setStatus("disconnected"));
+
+    return () => {
+      current.disconnect();
+      setSocket(null);
+      setStatus("disconnected");
+    };
+  }, [auth?.role, auth?.user_id]);
+
+  return { socket, status };
 }

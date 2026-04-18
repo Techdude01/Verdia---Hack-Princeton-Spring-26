@@ -1,0 +1,31 @@
+"use client";
+
+import type { InsurerMember } from "@/lib/mcb";
+import { cnRiskFromBand, premiumDelta } from "@/lib/mcb";
+
+export function CohortHeatmap({
+  members,
+  columns = 8,
+  onSelect,
+}: {
+  members: InsurerMember[];
+  columns?: number;
+  onSelect: (member: InsurerMember) => void;
+}) {
+  return (
+    <div className="heatmap-grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+      {members.map((member) => (
+        <button
+          key={member.id}
+          type="button"
+          className="heatmap-cell"
+          data-level={cnRiskFromBand(member.risk_band)}
+          onClick={() => onSelect(member)}
+          aria-label={`Member ${member.id}, score ${member.rolling_score ?? 0}, premium delta ${premiumDelta(member) / 100}`}
+        >
+          <span className="sr-only">{member.email || `member-${member.id}`}</span>
+        </button>
+      ))}
+    </div>
+  );
+}

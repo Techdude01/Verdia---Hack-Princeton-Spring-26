@@ -21,7 +21,9 @@ from app.db.session import get_db
 settings = get_settings()
 
 _jwks_cache: dict = {"keys": None, "fetched_at": 0}
+_clerk_user_cache: dict[str, dict] = {}
 _JWKS_TTL = 3600
+_CLERK_USER_TTL = 300
 
 
 def _get_jwks() -> dict:
@@ -87,6 +89,58 @@ def _upsert_user(db: Session, clerk_user_id: str, email: Optional[str], role: st
     return user
 
 
+def _get_cached_clerk_user(clerk_user_id: str) -> dict | None:
+    cached = _clerk_user_cache.get(clerk_user_id)
+    if not cached:
+        return None
+    if time.time() - cached["fetched_at"] > _CLERK_USER_TTL:
+        _clerk_user_cache.pop(clerk_user_id, None)
+        return None
+    return cached["data"]
+
+
+def _cache_clerk_user(clerk_user_id: str, data: dict) -> dict:
+    _clerk_user_cache[clerk_user_id] = {"fetched_at": time.time(), "data": data}
+    return data
+
+
+def _fetch_clerk_user(clerk_user_id: str) -> dict:
+    if not settings.CLERK_SECRET_KEY:
+        raise HTTPException(
+            status_code=500,
+            detail="CLERK_SECRET_KEY not configured for Clerk user lookup",
+        )
+
+    cached = _get_cached_clerk_user(clerk_user_id)
+    if cached is not None:
+        return cached
+
+    resp = httpx.get(
+        f"https://api.clerk.com/v1/users/{clerk_user_id}",
+        headers={"Authorization": f"Bearer {settings.CLERK_SECRET_KEY}"},
+        timeout=5,
+    )
+    resp.raise_for_status()
+    return _cache_clerk_user(clerk_user_id, resp.json())
+
+
+def _extract_role_from_clerk_user(clerk_user: dict) -> str:
+    public_metadata = clerk_user.get("public_metadata") or {}
+    role = public_metadata.get("role")
+    if isinstance(role, str) and role:
+        return role
+    return "patient"
+
+
+def _extract_email_from_clerk_user(clerk_user: dict) -> Optional[str]:
+    email_addresses = clerk_user.get("email_addresses") or []
+    for entry in email_addresses:
+        email = entry.get("email_address")
+        if isinstance(email, str) and email:
+            return email
+    return None
+
+
 async def get_current_user(
     authorization: str | None = Header(default=None),
     x_demo_user: str | None = Header(default=None, alias="X-Demo-User"),
@@ -117,7 +171,12 @@ async def get_current_user(
         raise HTTPException(status_code=401, detail="Token missing sub")
 
     email = claims.get("email") or claims.get("email_address")
-    role = (claims.get("public_metadata") or {}).get("role", "patient")
+    public_metadata = claims.get("public_metadata") or {}
+    role = public_metadata.get("role") if isinstance(public_metadata, dict) else None
+    if not isinstance(role, str) or not role:
+        clerk_user = _fetch_clerk_user(clerk_user_id)
+        email = email or _extract_email_from_clerk_user(clerk_user)
+        role = _extract_role_from_clerk_user(clerk_user)
     return _upsert_user(db, clerk_user_id, email, role)
 
 
