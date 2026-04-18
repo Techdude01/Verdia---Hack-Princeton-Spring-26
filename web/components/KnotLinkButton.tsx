@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Link2 } from "lucide-react";
 
 import { useApi } from "@/lib/api";
 
@@ -95,9 +96,7 @@ export function KnotLinkButton() {
       const res = await request<KnotSessionResponse>("/patient/knot/session", { method: "POST" });
       if (res.stub) {
         setMsg(
-          "Knot sandbox not configured — demo will use manual entry. (Session id: " +
-            res.session_id +
-            ")"
+          "Knot is not configured in this demo, so manual entry stays available."
         );
         return;
       }
@@ -126,7 +125,7 @@ export function KnotLinkButton() {
         metadata: { source: "patient_dashboard" },
         onSuccess: (details) => {
           console.log("Knot onSuccess", details);
-          setMsg("Merchant linked. Knot will begin syncing transactions for this account.");
+          setMsg("Connected. Purchases will keep syncing in real time.");
         },
         onError: (errorCode, errorDescription) => {
           const description = describeKnotError(errorCode, errorDescription);
@@ -152,22 +151,22 @@ export function KnotLinkButton() {
                   merchant_id: merchantId,
                   merchant_name: merchant || undefined,
                 }),
-              })
+                })
                 .then((syncRes: any) => {
                   const eventCount = syncRes?.events ?? 0;
                   const transactionCount = syncRes?.transactions ?? 0;
                   setMsg(
-                    `Authenticated with ${merchant || "merchant"}. Synced ${transactionCount} transactions into ${eventCount} scored food events.`
+                    `Synced ${transactionCount} purchases and refreshed ${eventCount} dashboard entries.`
                   );
                 })
                 .catch((syncErr: any) => {
                   setMsg(
-                    `Authenticated with ${merchant || "merchant"}, but post-login sync failed: ${syncErr?.message || syncErr}`
+                    `Connected to ${merchant || "the merchant"}, but sync could not finish: ${syncErr?.message || syncErr}`
                   );
                 });
             }
           } else if (event === "REFRESH_SESSION_REQUEST") {
-            setMsg("Knot session is expiring soon. Close and reopen if the flow stalls.");
+            setMsg("The Knot session is expiring soon. Reopen it if the flow pauses.");
           }
         },
       });
@@ -179,18 +178,42 @@ export function KnotLinkButton() {
   }
 
   return (
-    <div className="panel p-5">
-      <div className="text-xs uppercase tracking-wider text-slate-400 mb-3">
-        Link your grocery purchases
+    <div className="rounded-[22px] border border-[var(--color-border)] bg-[rgba(255,255,255,0.62)] p-5 shadow-[0_10px_30px_rgba(15,23,42,0.03)] md:p-6">
+      <div className="flex items-start gap-3">
+        <div className="mt-0.5 grid h-9 w-9 place-items-center rounded-2xl bg-[rgba(79,70,229,0.08)] text-[var(--accent-primary)]">
+          <Link2 size={16} />
+        </div>
+        <div className="min-w-0">
+          <div className="text-[0.68rem] uppercase tracking-[0.16em] text-[var(--color-ink-muted)]">
+            Automatic sync
+          </div>
+          <div className="mt-1 text-base font-semibold text-[var(--color-ink)]">
+            Sync purchases via Knot
+          </div>
+          <div className="mt-1 text-sm text-[var(--color-ink-soft)]">
+            Connect once, sync in real time.
+          </div>
+        </div>
       </div>
-      <button
-        onClick={link}
-        disabled={loading}
-        className="px-4 py-2 rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-medium"
-      >
-        {loading ? "Opening..." : "Link purchases via Knot"}
-      </button>
-      {msg && <div className="mt-2 text-xs text-slate-400">{msg}</div>}
+
+      <div className="mt-5 rounded-[20px] border border-dashed border-[var(--color-border)] bg-white/60 p-4">
+        <div className="text-sm text-[var(--color-ink-soft)]">
+          The sync option is best when you want purchases to appear automatically.
+        </div>
+        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+          <button
+            onClick={link}
+            disabled={loading}
+            className="inline-flex h-12 items-center justify-center rounded-2xl border border-[var(--color-border-strong)] bg-white/85 px-5 font-medium text-[var(--color-ink)] transition-colors transition-transform hover:-translate-y-0.5 hover:border-[var(--accent-primary)] hover:bg-white disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {loading ? "Opening…" : "Link purchases via Knot"}
+          </button>
+          <div className="text-xs text-[var(--color-ink-muted)]">
+            Connect once, sync in real time
+          </div>
+        </div>
+      </div>
+      {msg && <div className="mt-3 text-sm text-[var(--color-ink-muted)]">{msg}</div>}
     </div>
   );
 }

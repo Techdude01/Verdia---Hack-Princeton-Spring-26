@@ -19,6 +19,8 @@ import { ScoreExplainCard } from "@/components/ui/score-explain-card";
 import { TrendChart } from "@/components/ui/trend-chart";
 import { useToast } from "@/components/ui/toast-provider";
 import { StructuralButton } from "@/components/ui/structural-button";
+import { ManualFoodForm } from "@/components/ManualFoodForm";
+import { KnotLinkButton } from "@/components/KnotLinkButton";
 import { AnimatePresence } from "framer-motion";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -150,6 +152,25 @@ export default function PatientDashboard() {
                       Insurer mirror
                     </StructuralButton>
                   </div>
+                </div>
+              </div>
+            </section>
+
+            <section className="landing-section" id="purchase-entry">
+              <div className="glass-card chart-card span-full">
+                <div className="toolbar-row">
+                  <div className="section-heading">
+                    <div className="card-label">Purchase entry</div>
+                    <h2 className="section-title">Add a purchase</h2>
+                    <p className="section-copy">Log items manually or sync purchases automatically.</p>
+                  </div>
+                  <div className="card-copy hidden md:block max-w-xs text-right">
+                    Manual is fastest. Knot keeps purchases synced in real time.
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+                  <ManualFoodForm onAdded={loadDashboard} />
+                  <KnotLinkButton />
                 </div>
               </div>
             </section>
