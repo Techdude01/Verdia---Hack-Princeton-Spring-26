@@ -32,11 +32,10 @@ export function AnnouncementTicker() {
       <div className="announcement-ticker__track">
         {duplicated.map((item, index) => (
           <Link key={`${item.title}-${index}`} href={item.href} className="announcement-ticker__item">
-            <span>{["🧬", "🛒", "📊", "⚡"][index % 4]}</span>
+            <span className="announcement-ticker__dot" />
             <strong>{item.title}</strong>
             <span>{item.text}</span>
             <ArrowRight size={12} />
-            <span className="announcement-ticker__dot" />
           </Link>
         ))}
       </div>

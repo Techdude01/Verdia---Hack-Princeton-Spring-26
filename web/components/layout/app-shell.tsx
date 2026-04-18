@@ -13,7 +13,8 @@ export function AppShell({
   role: AppRole;
 }) {
   return (
-    <>
+    <div className={`app-shell app-shell--${role}`} data-role={role}>
+      <div aria-hidden="true" className="role-theme-wash" />
       <LayoutBackdrop />
       <AnnouncementTicker />
       <GlobalNav role={role} />
@@ -24,6 +25,6 @@ export function AppShell({
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 }

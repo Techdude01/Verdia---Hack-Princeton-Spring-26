@@ -45,7 +45,8 @@ export function RiskGauge({
   const riskLabel = useMemo(() => risk.toUpperCase(), [risk]);
 
   return (
-    <div className="glass-card chart-card">
+    <div className="relative overflow-hidden rounded-[24px] border border-[rgba(14,116,144,0.2)] bg-[linear-gradient(155deg,rgba(255,255,255,0.96),rgba(236,253,245,0.86))] p-5 shadow-[0_14px_36px_rgba(14,116,144,0.12)] md:p-6">
+      <div className="pointer-events-none absolute -right-10 -top-10 h-24 w-24 rounded-full bg-[rgba(16,185,129,0.12)] blur-2xl" />
       <div className="toolbar-row">
         <div>
           <div className="card-label">{label}</div>

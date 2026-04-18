@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { motion } from "framer-motion";
 import { PenLine } from "lucide-react";
 
 import { useApi } from "@/lib/api";
 
-export function ManualFoodForm({ onAdded }: { onAdded: () => void }) {
+export function ManualFoodForm({ onAddedAction }: { onAddedAction: () => void }) {
   const { request } = useApi();
   const [item, setItem] = useState("");
   const [qty, setQty] = useState(1);
@@ -24,7 +25,7 @@ export function ManualFoodForm({ onAdded }: { onAdded: () => void }) {
       });
       setItem("");
       setQty(1);
-      onAdded();
+      onAddedAction();
     } catch (e: any) {
       setErr(e.message || "Failed");
     } finally {
@@ -33,12 +34,16 @@ export function ManualFoodForm({ onAdded }: { onAdded: () => void }) {
   }
 
   return (
-    <form
+    <motion.form
       onSubmit={submit}
-      className="rounded-[22px] border border-[var(--color-border)] bg-[rgba(255,255,255,0.72)] p-5 shadow-[0_10px_30px_rgba(15,23,42,0.04)] md:p-6"
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.32, ease: "easeOut" }}
+      className="relative overflow-hidden rounded-[24px] border border-[rgba(14,116,144,0.2)] bg-[linear-gradient(155deg,rgba(255,255,255,0.96),rgba(236,253,245,0.86))] p-5 shadow-[0_14px_36px_rgba(14,116,144,0.12)] md:p-6"
     >
+      <div className="pointer-events-none absolute -right-12 -top-12 h-24 w-24 rounded-full bg-[rgba(16,185,129,0.12)] blur-2xl" />
       <div className="flex items-start gap-3">
-        <div className="mt-0.5 grid h-9 w-9 place-items-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-primary)]">
+        <div className="mt-0.5 grid h-9 w-9 place-items-center rounded-2xl bg-[linear-gradient(160deg,rgba(14,116,144,0.16),rgba(16,185,129,0.2))] text-[rgb(8,47,73)]">
           <PenLine size={16} />
         </div>
         <div className="min-w-0">
@@ -71,13 +76,13 @@ export function ManualFoodForm({ onAdded }: { onAdded: () => void }) {
         />
         <button
           disabled={loading || !item.trim()}
-          className="inline-flex items-center justify-center rounded-2xl bg-[var(--accent-primary)] px-5 py-3 font-medium text-white shadow-[0_12px_28px_rgba(79,70,229,0.16)] transition-transform transition-colors hover:-translate-y-0.5 hover:bg-indigo-500 disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex items-center justify-center rounded-2xl border border-[rgba(14,116,144,0.3)] bg-[linear-gradient(120deg,rgb(14,116,144),rgb(16,185,129))] px-5 py-3 font-semibold text-white shadow-[0_10px_24px_rgba(14,116,144,0.24)] transition-transform duration-200 hover:-translate-y-0.5 disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {loading ? "Adding…" : "Add purchase"}
         </button>
       </div>
       <div className="mt-2 text-xs text-[var(--color-ink-muted)]">Quantity updates the total if you bought more than one.</div>
       {err && <div className="mt-2 text-sm text-red-400">{err}</div>}
-    </form>
+    </motion.form>
   );
 }

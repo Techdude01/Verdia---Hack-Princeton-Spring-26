@@ -23,7 +23,13 @@ export function EventCard({ event }: { event: FoodEvent }) {
   const level = useMemo(() => riskFromScore(event.score ?? 52), [event.score]);
 
   return (
-    <motion.article layout className="event-card" data-level={level}>
+    <motion.article
+      layout
+      whileHover={{ y: -2 }}
+      transition={{ duration: 0.18, ease: "easeOut" }}
+      className="event-card"
+      data-level={level}
+    >
       <div className="event-card__head">
         <div className="merchant-badge">{merchantInitials(event.merchant)}</div>
         <div>

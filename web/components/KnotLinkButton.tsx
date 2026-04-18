@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { motion } from "framer-motion";
 import { Link2 } from "lucide-react";
 
 import { useApi } from "@/lib/api";
@@ -86,17 +87,13 @@ function describeKnotError(errorCode: unknown, errorDescription: unknown): strin
 export function KnotLinkButton() {
   const { request } = useApi();
   const [loading, setLoading] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
 
   async function link() {
     setLoading(true);
-    setMsg(null);
     try {
       const res = await request<KnotSessionResponse>("/patient/knot/session", { method: "POST" });
       if (res.stub) {
-        setMsg(
-          "Knot is not configured in this demo, so manual entry stays available."
-        );
+        console.warn("Knot is not configured in this demo; manual entry remains available.");
         return;
       }
 
@@ -111,7 +108,6 @@ export function KnotLinkButton() {
         throw new Error("Knot client ID missing from session response.");
       }
 
-      setMsg("Opening Knot Link...");
       const knotapi = getKnotInstance();
       knotapi.open({
         sessionId,
@@ -124,25 +120,18 @@ export function KnotLinkButton() {
         metadata: { source: "patient_dashboard" },
         onSuccess: (details) => {
           console.log("Knot onSuccess", details);
-          setMsg("Connected. Purchases will keep syncing in real time.");
         },
         onError: (errorCode, errorDescription) => {
           const description = describeKnotError(errorCode, errorDescription);
           console.warn("Knot onError", errorCode, errorDescription);
-          setMsg(`Knot error: ${description}`);
+          console.warn(`Knot error: ${description}`);
         },
         onExit: () => {
           setLoading(false);
-          setMsg((current) => current || "Knot closed.");
         },
         onEvent: (event, merchant, merchantId, payload, taskId) => {
           console.log("Knot onEvent", { event, merchant, merchantId, payload, taskId });
           if (event === "AUTHENTICATED") {
-            setMsg(
-              merchant
-                ? `Authenticated with ${merchant}. Waiting for transactions to sync.`
-                : "Authenticated. Waiting for transactions to sync."
-            );
             if (merchantId) {
               void request("/patient/knot/sync", {
                 method: "POST",
@@ -154,65 +143,77 @@ export function KnotLinkButton() {
                 .then((syncRes: any) => {
                   const eventCount = syncRes?.events ?? 0;
                   const transactionCount = syncRes?.transactions ?? 0;
-                  setMsg(
+                  console.log(
                     `Synced ${transactionCount} purchases and refreshed ${eventCount} dashboard entries.`
                   );
                 })
                 .catch((syncErr: any) => {
-                  setMsg(
+                  console.warn(
                     `Connected to ${merchant || "the merchant"}, but sync could not finish: ${syncErr?.message || syncErr}`
                   );
                 });
             }
           } else if (event === "REFRESH_SESSION_REQUEST") {
-            setMsg("The Knot session is expiring soon. Reopen it if the flow pauses.");
+            console.warn("The Knot session is expiring soon. Reopen it if the flow pauses.");
           }
         },
       });
     } catch (e: any) {
-      setMsg("Failed: " + (e.message || e));
+      console.error("Failed:", e?.message || e);
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="rounded-[22px] border border-[var(--color-border)] bg-[rgba(255,255,255,0.62)] p-5 shadow-[0_10px_30px_rgba(15,23,42,0.03)] md:p-6">
-      <div className="flex items-start gap-3">
-        <div className="mt-0.5 grid h-9 w-9 place-items-center rounded-2xl bg-[rgba(79,70,229,0.08)] text-[var(--accent-primary)]">
-          <Link2 size={16} />
+    <motion.div
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.35, ease: "easeOut" }}
+      className="relative overflow-hidden rounded-[24px] border border-[rgba(14,116,144,0.22)] bg-[linear-gradient(145deg,rgba(255,255,255,0.96),rgba(236,253,245,0.9))] p-5 shadow-[0_14px_40px_rgba(14,116,144,0.12)] md:p-6"
+    >
+      <div className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full bg-[rgba(16,185,129,0.16)] blur-2xl" />
+      <div className="pointer-events-none absolute -bottom-12 left-8 h-24 w-24 rounded-full bg-[rgba(59,130,246,0.16)] blur-2xl" />
+
+      <div className="relative flex items-start justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <motion.div
+            animate={{ y: [0, -2, 0] }}
+            transition={{ duration: 2.2, repeat: Infinity, ease: "easeInOut" }}
+            className="mt-0.5 grid h-10 w-10 place-items-center rounded-2xl bg-[linear-gradient(160deg,rgba(14,116,144,0.18),rgba(16,185,129,0.2))] text-[rgb(8,47,73)]"
+          >
+            <Link2 size={17} />
+          </motion.div>
+          <div className="min-w-0">
+            <div className="text-[0.65rem] uppercase tracking-[0.16em] text-[rgb(14,116,144)]">
+              Automatic Sync
+            </div>
+            <div className="mt-1 text-[1.02rem] font-semibold text-[rgb(15,23,42)]">
+              Link Purchases With Knot
+            </div>
+            <div className="mt-1 text-sm text-[rgb(51,65,85)]">
+              Connect once and keep activity flowing in real time.
+            </div>
+          </div>
         </div>
-        <div className="min-w-0">
-          <div className="text-[0.68rem] uppercase tracking-[0.16em] text-[var(--color-ink-muted)]">
-            Automatic sync
-          </div>
-          <div className="mt-1 text-base font-semibold text-[var(--color-ink)]">
-            Sync purchases via Knot
-          </div>
-          <div className="mt-1 text-sm text-[var(--color-ink-soft)]">
-            Connect once, sync in real time.
-          </div>
+        <div className="rounded-full border border-[rgba(14,116,144,0.22)] bg-white/80 px-2.5 py-1 text-[0.68rem] font-medium uppercase tracking-[0.08em] text-[rgb(14,116,144)]">
+          Live
         </div>
       </div>
 
-      <div className="mt-5 flex flex-col gap-3">
-        <div className="text-sm text-[var(--color-ink-soft)]">
-          Best if you want purchases to appear automatically.
-        </div>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <button
-            onClick={link}
-            disabled={loading}
-            className="inline-flex h-12 items-center justify-center rounded-2xl border border-[var(--color-border-strong)] bg-white/85 px-5 font-medium text-[var(--color-ink)] transition-colors transition-transform hover:-translate-y-0.5 hover:border-[var(--accent-primary)] hover:bg-white disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {loading ? "Opening…" : "Link purchases via Knot"}
-          </button>
-          <div className="text-xs text-[var(--color-ink-muted)]">
-            Connect once, sync in real time
-          </div>
+      <div className="relative mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <button
+          onClick={link}
+          disabled={loading}
+          className="inline-flex h-12 items-center justify-center rounded-2xl border border-[rgba(14,116,144,0.3)] bg-[linear-gradient(120deg,rgb(14,116,144),rgb(16,185,129))] px-5 font-semibold text-white transition-transform duration-200 hover:-translate-y-0.5 hover:shadow-[0_10px_24px_rgba(14,116,144,0.28)] disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-55"
+        >
+          {loading ? "Opening…" : "Link Purchases"}
+        </button>
+        <div className="text-xs text-[rgb(71,85,105)]">
+          Less manual logging, more automatic updates.
         </div>
       </div>
-      {msg && <div className="mt-3 text-sm text-[var(--color-ink-muted)]">{msg}</div>}
-    </div>
+
+    </motion.div>
   );
 }

@@ -169,7 +169,7 @@ export default function PatientDashboard() {
                   </div>
                 </div>
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
-                  <ManualFoodForm onAdded={loadDashboard} />
+                  <ManualFoodForm onAddedAction={loadDashboard} />
                   <KnotLinkButton />
                 </div>
               </div>
