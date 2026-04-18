@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { UserButton } from "@clerk/nextjs";
+import { Shield, TrendingDown, Users } from "lucide-react";
 
 import { useApi } from "@/lib/api";
 import { useSocket } from "@/lib/socket";
 import { CohortRiskHeatmap } from "@/components/CohortRiskHeatmap";
 import { MLRChart } from "@/components/MLRChart";
-import { bandColor, formatCents } from "@/lib/utils";
+import { ComplianceTable } from "@/components/ComplianceTable";
+import { formatCents } from "@/lib/utils";
 
 type Cohort = {
   member_count: number;
@@ -69,15 +71,18 @@ export default function InsurerDashboard() {
 
   return (
     <main className="min-h-screen px-6 py-8 max-w-7xl mx-auto">
-      <header className="flex items-center justify-between">
+      <header className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-8">
         <div>
-          <div className="text-2xl font-semibold tracking-tight">
-            Metabolic <span className="text-emerald-400">Circuit Breaker</span>
+          <div className="text-3xl font-semibold tracking-tight">
+            Metabolic <span className="text-electric">Circuit Breaker</span>
           </div>
-          <div className="text-slate-400 text-sm mt-1">Insurer — cohort view</div>
+          <div className="text-slate-400 text-sm mt-1 flex items-center gap-2">
+            <Shield className="w-3 h-3 text-electric" />
+            Insurer Dashboard — Zero-Knowledge Verified
+          </div>
         </div>
-        <div className="flex items-center gap-4">
-          <Link href="/insurer/claims" className="text-sky-400 hover:text-sky-300 text-sm">
+        <div className="flex items-center gap-3">
+          <Link href="/insurer/claims" className="text-electric hover:text-electric-hover text-sm font-medium">
             Claims log →
           </Link>
           <Link href="/dashboard" className="text-slate-400 hover:text-slate-200 text-sm">
@@ -87,31 +92,43 @@ export default function InsurerDashboard() {
         </div>
       </header>
 
-      <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-5">
-        <div className="panel p-6">
-          <div className="text-xs uppercase tracking-wider text-slate-400">Projected savings</div>
-          <div className="text-4xl font-bold mt-2 text-emerald-400 tabular-nums">
+      {/* Key Metrics */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+        <div className="panel-glass p-6 transition-smooth">
+          <div className="text-xs uppercase tracking-wider text-slate-400 flex items-center gap-2 mb-3">
+            <TrendingDown className="w-4 h-4 text-electric" />
+            Projected Savings
+          </div>
+          <div className="text-4xl font-bold text-electric tabular-nums glow-electric">
             {formatCents(cohort.projected_savings_cents)}
           </div>
-          <div className="text-slate-400 text-sm mt-1">annual, cohort-wide</div>
+          <div className="text-slate-400 text-sm mt-2">annual, cohort-wide</div>
         </div>
-        <div className="panel p-6">
-          <div className="text-xs uppercase tracking-wider text-slate-400">Avg rolling score</div>
-          <div className="text-4xl font-bold mt-2 tabular-nums">
+
+        <div className="panel-glass p-6 transition-smooth">
+          <div className="text-xs uppercase tracking-wider text-slate-400 flex items-center gap-2 mb-3">
+            <Users className="w-4 h-4 text-electric" />
+            Avg Compliance Score
+          </div>
+          <div className="text-4xl font-bold text-slate-200 tabular-nums">
             {cohort.avg_rolling_score.toFixed(1)}
           </div>
-          <div className="text-slate-400 text-sm mt-1">0 = best · 100 = worst</div>
+          <div className="text-slate-400 text-sm mt-2">0 = best · 100 = worst</div>
         </div>
-        <div className="panel p-6">
-          <div className="text-xs uppercase tracking-wider text-slate-400">MLR delta</div>
-          <div className="text-4xl font-bold mt-2 text-emerald-400 tabular-nums">
+
+        <div className="panel-glass p-6 transition-smooth">
+          <div className="text-xs uppercase tracking-wider text-slate-400 mb-3">
+            MLR Delta
+          </div>
+          <div className="text-4xl font-bold text-electric tabular-nums">
             −{cohort.mlr_delta_pct.toFixed(2)}pp
           </div>
-          <div className="text-slate-400 text-sm mt-1">projected vs baseline</div>
+          <div className="text-slate-400 text-sm mt-2">projected vs baseline</div>
         </div>
       </div>
 
-      <div className="mt-5 grid grid-cols-1 lg:grid-cols-2 gap-5">
+      {/* Charts */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
         <CohortRiskHeatmap bandCounts={cohort.band_counts} total={cohort.member_count} />
         <MLRChart
           baselineCents={cohort.baseline_claims_cents}
@@ -120,30 +137,8 @@ export default function InsurerDashboard() {
         />
       </div>
 
-      <div className="mt-5 panel overflow-hidden">
-        <div className="px-5 py-3 text-xs uppercase tracking-wider text-slate-400 border-b border-[var(--border)]">
-          Members
-        </div>
-        <div className="divide-y divide-[var(--border)]">
-          {members.map((m) => (
-            <div key={m.id} className="px-5 py-3 flex items-center gap-4 text-sm">
-              <div className="flex-1 truncate">{m.email || `member-${m.id}`}</div>
-              <div className="text-slate-400 w-28 tabular-nums">
-                A1C {m.profile?.baseline_A1C ?? "—"}
-              </div>
-              <div className="tabular-nums w-16 text-right">
-                {m.rolling_score !== null ? m.rolling_score.toFixed(1) : "—"}
-              </div>
-              <div className={`w-28 text-right uppercase text-xs ${bandColor(m.risk_band)}`}>
-                {m.risk_band || "—"}
-              </div>
-              <div className="w-28 text-right tabular-nums">
-                {formatCents(m.adjusted_premium_cents)}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
+      {/* Compliance Table */}
+      <ComplianceTable members={members} />
     </main>
   );
 }

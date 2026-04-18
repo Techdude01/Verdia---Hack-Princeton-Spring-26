@@ -3,22 +3,99 @@
 @tailwind utilities;
 
 :root {
-  --bg: #0b1220;
-  --panel: #0f172a;
+  /* Dark Navy + Electric Green Color System */
+  --bg: #0a0f1e;
+  --bg-secondary: #0d1321;
+  --panel: rgba(15, 23, 42, 0.7);
+  --panel-solid: #0f172a;
   --panel-2: #111c36;
-  --border: #1e293b;
+  --border: rgba(0, 255, 136, 0.15);
+  --border-subtle: rgba(148, 163, 184, 0.1);
+  
+  /* Electric Green Accents */
+  --electric: #00ff88;
+  --electric-hover: #00dd77;
+  --electric-dim: #00cc66;
+  --electric-glow: rgba(0, 255, 136, 0.4);
+  
+  /* Text Colors */
   --text: #e2e8f0;
-  --muted: #94a3b8;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --text-dim: #64748b;
+  
+  /* Gradients */
+  --gradient-panel: linear-gradient(135deg, rgba(15, 23, 42, 0.9), rgba(17, 28, 54, 0.8));
+  --gradient-electric: linear-gradient(135deg, #00ff88, #00cc66);
+  --gradient-subtle: linear-gradient(180deg, rgba(15, 23, 42, 0.5), rgba(10, 15, 30, 0.8));
+  
+  /* Shadows & Glows */
+  --shadow-glow: 0 0 30px rgba(0, 255, 136, 0.3);
+  --shadow-card: 0 4px 20px rgba(0, 0, 0, 0.3);
+  --shadow-elevated: 0 10px 40px rgba(0, 0, 0, 0.4);
 }
 
 html, body {
-  background: var(--bg);
+  background: linear-gradient(to bottom, var(--bg), var(--bg-secondary));
   color: var(--text);
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  min-height: 100vh;
 }
 
+/* Glassmorphism Panel */
 .panel {
   background: var(--panel);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
+  border-radius: 1rem;
+  box-shadow: var(--shadow-card);
+}
+
+.panel-solid {
+  background: var(--panel-solid);
+  border: 1px solid var(--border-subtle);
+  border-radius: 1rem;
+}
+
+/* Glassmorphism with hover effect */
+.panel-glass {
+  background: rgba(15, 23, 42, 0.6);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  transition: all 0.3s ease;
+}
+
+.panel-glass:hover {
+  background: rgba(15, 23, 42, 0.75);
+  border-color: rgba(0, 255, 136, 0.3);
+  box-shadow: var(--shadow-elevated);
+}
+
+/* Electric accent utilities */
+.text-electric {
+  color: var(--electric);
+}
+
+.text-electric-dim {
+  color: var(--electric-dim);
+}
+
+.border-electric {
+  border-color: var(--electric);
+}
+
+.bg-electric {
+  background: var(--electric);
+}
+
+.glow-electric {
+  box-shadow: var(--shadow-glow);
+}
+
+/* Smooth transitions */
+.transition-smooth {
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
