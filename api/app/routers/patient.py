@@ -90,6 +90,14 @@ def dashboard(
     user: models.User = Depends(require_role("patient")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    week_ago = datetime.utcnow() - timedelta(days=7)
+    latest_knot_account = (
+        db.query(models.KnotAccount)
+        .filter(models.KnotAccount.user_id == user.id)
+        .filter(models.KnotAccount.connection_status == "connected")
+        .order_by(desc(models.KnotAccount.last_synced_at), desc(models.KnotAccount.linked_at))
+        .first()
+    )
     latest_score = (
         db.query(models.UserScore)
         .filter(models.UserScore.user_id == user.id)
@@ -130,6 +138,35 @@ def dashboard(
             "scoring_status": scoring_status,
         })
 
+    merchant_transactions_payload: list[dict[str, Any]] = []
+    if latest_knot_account is not None:
+        merchant_events_query = (
+            db.query(models.FoodEvent)
+            .filter(models.FoodEvent.user_id == user.id)
+            .filter(models.FoodEvent.source == "knot")
+            .filter(models.FoodEvent.occurred_at >= week_ago)
+        )
+        if latest_knot_account.merchant_name:
+            merchant_events_query = merchant_events_query.filter(
+                models.FoodEvent.merchant == latest_knot_account.merchant_name
+            )
+        merchant_events = merchant_events_query.order_by(desc(models.FoodEvent.occurred_at)).limit(25).all()
+        for event in merchant_events:
+            raw_json = event.raw_json if isinstance(event.raw_json, dict) else {}
+            transaction = raw_json.get("transaction") if isinstance(raw_json.get("transaction"), dict) else {}
+            merchant_transactions_payload.append(
+                {
+                    "id": event.id,
+                    "source_ref": event.source_ref,
+                    "item_name": event.item_name,
+                    "merchant": event.merchant,
+                    "quantity": event.quantity,
+                    "unit_price_cents": event.unit_price_cents,
+                    "occurred_at": event.occurred_at.isoformat(),
+                    "transaction_id": transaction.get("id") or transaction.get("external_id"),
+                }
+            )
+
     return {
         "user": {
             "id": user.id,
@@ -146,6 +183,12 @@ def dashboard(
             "baseline_cents": user.baseline_premium_cents,
             "adjusted_cents": latest_credit.adjusted_premium_cents if latest_credit else user.baseline_premium_cents,
             "credit_cents": latest_credit.credit_cents if latest_credit else 0,
+        },
+        "knot": {
+            "connected": latest_knot_account is not None,
+            "merchant_id": latest_knot_account.merchant_id if latest_knot_account else None,
+            "merchant_name": latest_knot_account.merchant_name if latest_knot_account else None,
+            "recent_transactions": merchant_transactions_payload,
         },
         "events": event_payload,
     }

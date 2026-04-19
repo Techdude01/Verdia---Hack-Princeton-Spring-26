@@ -21,6 +21,7 @@ type KnotInstance = {
     environment: "development" | "production";
     entryPoint?: string;
     merchantIds?: number[];
+    product?: string;
     useCategories?: boolean;
     useSearch?: boolean;
     metadata?: Record<string, string>;
@@ -45,7 +46,31 @@ declare global {
   }
 }
 
-  const DEFAULT_TRANSACTION_LINK_MERCHANT_IDS = [19, 36];
+const DEFAULT_TRANSACTION_LINK_MERCHANT_IDS = [19];
+
+function resolveMerchantId(merchantId?: number, payload?: unknown): number | null {
+  if (typeof merchantId === "number" && Number.isFinite(merchantId)) {
+    return merchantId;
+  }
+  if (!payload || typeof payload !== "object") {
+    return null;
+  }
+
+  const candidate = (payload as { merchant_id?: unknown; merchantId?: unknown }).merchant_id
+    ?? (payload as { merchant_id?: unknown; merchantId?: unknown }).merchantId;
+
+  if (typeof candidate === "number" && Number.isFinite(candidate)) {
+    return candidate;
+  }
+  if (typeof candidate === "string" && candidate.trim()) {
+    const parsed = Number.parseInt(candidate, 10);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return null;
+}
+
 function getKnotInstance(): KnotInstance {
   const KnotapiJS = window.KnotapiJS?.default;
   if (!KnotapiJS) {
@@ -84,7 +109,7 @@ function describeKnotError(errorCode: unknown, errorDescription: unknown): strin
   return "Unknown SDK initialization error";
 }
 
-export function KnotLinkButton() {
+export function KnotLinkButton({ onLinkedAction }: { onLinkedAction?: () => void }) {
   const { request } = useApi();
   const [loading, setLoading] = useState(false);
 
@@ -115,7 +140,7 @@ export function KnotLinkButton() {
         environment,
         entryPoint: "patient_dashboard",
         merchantIds: DEFAULT_TRANSACTION_LINK_MERCHANT_IDS,
-        useCategories: true,
+        product: "transaction_link",
         useSearch: true,
         metadata: { source: "patient_dashboard" },
         onSuccess: (details) => {
@@ -132,11 +157,12 @@ export function KnotLinkButton() {
         onEvent: (event, merchant, merchantId, payload, taskId) => {
           console.log("Knot onEvent", { event, merchant, merchantId, payload, taskId });
           if (event === "AUTHENTICATED") {
-            if (merchantId) {
+            const resolvedMerchantId = resolveMerchantId(merchantId, payload);
+            if (resolvedMerchantId) {
               void request("/patient/knot/sync", {
                 method: "POST",
                 body: JSON.stringify({
-                  merchant_id: merchantId,
+                  merchant_id: resolvedMerchantId,
                   merchant_name: merchant || undefined,
                 }),
                 })
@@ -146,12 +172,15 @@ export function KnotLinkButton() {
                   console.log(
                     `Synced ${transactionCount} purchases and refreshed ${eventCount} dashboard entries.`
                   );
+                  onLinkedAction?.();
                 })
                 .catch((syncErr: any) => {
                   console.warn(
                     `Connected to ${merchant || "the merchant"}, but sync could not finish: ${syncErr?.message || syncErr}`
                   );
                 });
+            } else {
+              console.warn("Connected, but missing merchant_id in Knot event payload.");
             }
           } else if (event === "REFRESH_SESSION_REQUEST") {
             console.warn("The Knot session is expiring soon. Reopen it if the flow pauses.");
