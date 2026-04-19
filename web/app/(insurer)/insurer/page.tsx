@@ -21,14 +21,26 @@ import {
 } from "@/lib/verdia";
 import { emitLivePulse, emitLiveStatus } from "@/lib/realtime-events";
 import { useSocket } from "@/lib/socket";
-import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
 import { Bar, BarChart, CartesianGrid, Cell, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 type InsurerState = {
   cohort: CohortResponse;
   members: InsurerMember[];
+};
+
+type DrawerPosition = {
+  top: number;
+  left: number;
+};
+
+type AnchorRect = {
+  top: number;
+  right: number;
+  left: number;
+  bottom: number;
+  height: number;
 };
 
 export default function InsurerDashboard() {
@@ -37,7 +49,67 @@ export default function InsurerDashboard() {
   const [state, setState] = useState<InsurerState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedMember, setSelectedMember] = useState<InsurerMember | null>(null);
+  const [drawerPosition, setDrawerPosition] = useState<DrawerPosition | null>(null);
+  const [drawerAnchorRect, setDrawerAnchorRect] = useState<AnchorRect | null>(null);
+  const drawerRef = useRef<HTMLElement | null>(null);
   const [heatmapColumns, setHeatmapColumns] = useState(8);
+
+  const getDrawerPosition = useCallback((
+    anchorRect: AnchorRect,
+    popupSize: { width: number; height: number } = { width: 352, height: 380 },
+  ): DrawerPosition => {
+    const margin = 12;
+    const gap = 8;
+    const drawerWidth = popupSize.width;
+    const estimatedDrawerHeight = popupSize.height;
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+
+    if (viewportWidth < 768) {
+      const mobileTop = anchorRect.bottom + gap;
+      return {
+        left: margin,
+        top: Math.min(
+          Math.max(margin, mobileTop),
+          Math.max(margin, viewportHeight - estimatedDrawerHeight - margin),
+        ),
+      };
+    }
+
+    const canPlaceRight = anchorRect.right + gap + drawerWidth <= viewportWidth - margin;
+    const canPlaceLeft = anchorRect.left - gap - drawerWidth >= margin;
+
+    let left = canPlaceRight
+      ? anchorRect.right + gap
+      : canPlaceLeft
+        ? anchorRect.left - drawerWidth - gap
+        : Math.max(margin, viewportWidth - drawerWidth - margin);
+
+    let top = anchorRect.top;
+    const maxTop = viewportHeight - estimatedDrawerHeight - margin;
+    top = Math.min(Math.max(margin, top), Math.max(margin, maxTop));
+
+    if (!canPlaceRight && !canPlaceLeft && viewportWidth < drawerWidth + margin * 2) {
+      left = margin;
+    }
+
+    return { top, left };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!selectedMember || !drawerAnchorRect || !drawerRef.current) return;
+    const rect = drawerRef.current.getBoundingClientRect();
+    const nextPosition = getDrawerPosition(drawerAnchorRect, {
+      width: Math.ceil(rect.width),
+      height: Math.ceil(rect.height),
+    });
+    setDrawerPosition((current) => {
+      if (!current) return nextPosition;
+      const sameTop = Math.abs(current.top - nextPosition.top) < 1;
+      const sameLeft = Math.abs(current.left - nextPosition.left) < 1;
+      return sameTop && sameLeft ? current : nextPosition;
+    });
+  }, [drawerAnchorRect, getDrawerPosition, selectedMember]);
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -111,6 +183,19 @@ export default function InsurerDashboard() {
     });
   }, [state, financials]);
 
+  const monthlyPremiumUsd = useMemo(
+    () => (financials ? financials.premiumRevenueCents / 12 / 100 : 0),
+    [financials],
+  );
+  const monthlyProjectedClaimsUsd = useMemo(
+    () => (financials ? financials.projectedClaimsCents / 12 / 100 : 0),
+    [financials],
+  );
+  const monthlyNetProfitUsd = useMemo(
+    () => monthlyPremiumUsd - monthlyProjectedClaimsUsd,
+    [monthlyPremiumUsd, monthlyProjectedClaimsUsd],
+  );
+
   const topMembers = useMemo(() => {
     return [...(state?.members ?? [])]
       .sort((left, right) => (right.rolling_score ?? 0) - (left.rolling_score ?? 0))
@@ -140,9 +225,9 @@ export default function InsurerDashboard() {
                 <div className="toolbar-row">
                   <div className="section-heading">
                     <div className="card-label">Insurer cohort command</div>
-                    <h1 className="section-title">Underwrite with metabolic signal, not lagging claims alone.</h1>
+                    <h1 className="section-title">Underwrite with live metabolic signal.</h1>
                     <p className="section-copy">
-                      Monitor live cohort risk, spot members moving into higher-risk bands, and translate behavior change into premium projections.
+                      Track cohort risk, identify high-risk members, and monitor projected margin impact in one view.
                     </p>
                   </div>
                 </div>
@@ -150,21 +235,11 @@ export default function InsurerDashboard() {
             </section>
 
             {financials ? (
-              <section className="kpi-strip kpi-strip--five">
+              <section className="kpi-strip kpi-strip--four">
                 <div className="glass-card kpi-card">
                   <div className="card-label">Insured lives</div>
                   <div className="card-value">{state.cohort.member_count.toLocaleString()}</div>
                   <div className="card-copy">covered members</div>
-                </div>
-                <div className="glass-card kpi-card">
-                  <div className="card-label">Avg metabolic score</div>
-                  <div className="card-value">
-                    <AnimatedNumber value={state.cohort.avg_rolling_score} decimals={1} />
-                  </div>
-                  <div className="card-copy">
-                    {financials.scoreDeltaVsNeutral <= 0 ? "↓" : "↑"}{" "}
-                    {Math.abs(financials.scoreDeltaVsNeutral).toFixed(1)} vs neutral 50
-                  </div>
                 </div>
                 <div className="glass-card kpi-card">
                   <div className="card-label">High risk</div>
@@ -191,64 +266,102 @@ export default function InsurerDashboard() {
 
             <section className="dashboard-main">
               <div className="dashboard-main__primary">
-                <div className="glass-card heatmap-card">
+                <div className="glass-card heatmap-card cohort-risk-card">
                   <div className="toolbar-row">
-                    <div>
+                    <div className="cohort-risk-card__heading">
                       <div className="card-label">Cohort risk distribution</div>
-                      <div className="card-copy">Filterable member grid colored by current rolling risk.</div>
+                      <div className="card-copy">Member grid colored by current rolling risk.</div>
                     </div>
-                    <div className="card-copy">Department · Plan tier · Date range</div>
                   </div>
-                  <CohortHeatmap members={state.members.slice(0, 64)} columns={heatmapColumns} onSelect={setSelectedMember} />
+                  <CohortHeatmap
+                    members={state.members.slice(0, 64)}
+                    columns={heatmapColumns}
+                    onSelect={(member, anchorRect) => {
+                      setSelectedMember(member);
+                      if (!anchorRect) {
+                        setDrawerAnchorRect(null);
+                        setDrawerPosition(null);
+                        return;
+                      }
+                      const nextAnchor = {
+                        top: anchorRect.top,
+                        right: anchorRect.right,
+                        left: anchorRect.left,
+                        bottom: anchorRect.bottom,
+                        height: anchorRect.height,
+                      };
+                      setDrawerAnchorRect(nextAnchor);
+                      setDrawerPosition(getDrawerPosition(nextAnchor));
+                    }}
+                  />
+                  <div className="cohort-risk-card__band">
+                    <div className="card-label">Risk band distribution</div>
+                    <div className="chart-shell chart-shell--band">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart
+                          data={[
+                            { name: "Low", value: distribution.low, fill: "var(--risk-low)" },
+                            { name: "Medium", value: distribution.medium, fill: "var(--risk-med)" },
+                            { name: "High", value: distribution.high, fill: "var(--risk-high)" },
+                          ]}
+                          layout="vertical"
+                        >
+                          <XAxis type="number" hide />
+                          <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} tick={{ fill: "var(--color-ink-soft)" }} />
+                          <Tooltip
+                            contentStyle={{
+                              borderRadius: 8,
+                              background: "rgba(255,255,255,0.94)",
+                              border: "1px solid rgba(15,23,42,0.08)",
+                            }}
+                          />
+                          <Bar dataKey="value" radius={[8, 8, 8, 8]}>
+                            {[0, 1, 2].map((index) => (
+                              <Cell
+                                key={index}
+                                fill={index === 0 ? "var(--risk-low)" : index === 1 ? "var(--risk-med)" : "var(--risk-high)"}
+                              />
+                            ))}
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
                 </div>
               </div>
 
               <aside className="dashboard-main__secondary">
-                <div className="glass-card chart-card">
-                  <div className="card-label">Risk band distribution</div>
-                  <div className="chart-shell">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart
-                        data={[
-                          { name: "Low", value: distribution.low, fill: "var(--risk-low)" },
-                          { name: "Medium", value: distribution.medium, fill: "var(--risk-med)" },
-                          { name: "High", value: distribution.high, fill: "var(--risk-high)" },
-                        ]}
-                        layout="vertical"
-                      >
-                        <XAxis type="number" hide />
-                        <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} tick={{ fill: "var(--color-ink-soft)" }} />
-                        <Tooltip
-                          contentStyle={{
-                            borderRadius: 8,
-                            background: "rgba(255,255,255,0.94)",
-                            border: "1px solid rgba(15,23,42,0.08)",
-                          }}
-                        />
-                        <Bar dataKey="value" radius={[8, 8, 8, 8]}>
-                          {[0, 1, 2].map((index) => (
-                            <Cell
-                              key={index}
-                              fill={index === 0 ? "var(--risk-low)" : index === 1 ? "var(--risk-med)" : "var(--risk-high)"}
-                            />
-                          ))}
-                        </Bar>
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-                <div className="glass-card chart-card" id="members">
+                <div className="glass-card chart-card members-card" id="members">
                   <div className="card-label">Top 5 highest-risk members</div>
                   <div className="member-list">
                     {topMembers.map((member) => (
-                      <button key={member.id} type="button" className="member-row text-left" onClick={() => setSelectedMember(member)}>
-                        <div>
-                          <div className="font-medium text-ink">{member.email || `member-${member.id}`}</div>
+                      <button
+                        key={member.id}
+                        type="button"
+                        className="member-row text-left"
+                        onClick={(event) => {
+                          setSelectedMember(member);
+                          const rect = event.currentTarget.getBoundingClientRect();
+                          const nextAnchor = {
+                            top: rect.top,
+                            right: rect.right,
+                            left: rect.left,
+                            bottom: rect.bottom,
+                            height: rect.height,
+                          };
+                          setDrawerAnchorRect(nextAnchor);
+                          setDrawerPosition(getDrawerPosition(nextAnchor));
+                        }}
+                      >
+                        <div className="member-row__identity">
+                          <div className="member-row__title font-medium text-ink">{member.email || `member-${member.id}`}</div>
                           <div className="card-copy">Member {member.id}</div>
                         </div>
-                        <div className="card-copy">Score {(member.rolling_score ?? 0).toFixed(1)}</div>
-                        <RiskBadge level={cnRiskFromBand(member.risk_band)} />
-                        <div className="h-16">
+                        <div className="card-copy member-row__value">Score {(member.rolling_score ?? 0).toFixed(1)}</div>
+                        <div className="member-row__badge">
+                          <RiskBadge level={cnRiskFromBand(member.risk_band)} />
+                        </div>
+                        <div className="h-16 member-row__chart">
                           <TrendChart data={buildMemberTrend(member)} compact dataKey="score" risk={cnRiskFromBand(member.risk_band)} />
                         </div>
                       </button>
@@ -262,34 +375,48 @@ export default function InsurerDashboard() {
               <div className="glass-card chart-card span-full">
                 <div className="toolbar-row">
                   <div>
-                    <div className="card-label">Profit & claims projection</div>
+                    <div className="card-label">Monthly financial outlook</div>
                     <div className="card-copy">
-                      Monthly net underwriting profit (premium − projected claims) layered against the
-                      A1C-only baseline claims trajectory.
+                      Bars show monthly claims (baseline vs projected). The line shows monthly net underwriting
+                      profit, calculated as premium minus projected claims.
                     </div>
                   </div>
                   {financials ? (
-                    <div className="grid grid-cols-3 gap-4 text-right">
+                    <div className="insurer-summary-metrics">
                       <div>
-                        <div className="card-label">Premium revenue</div>
+                        <div className="card-label">Monthly premium</div>
                         <div className="card-value text-lg">
-                          {formatCompactCurrency(financials.premiumRevenueCents)}
+                          {`$${Math.round(monthlyPremiumUsd).toLocaleString()}`}
                         </div>
                       </div>
                       <div>
-                        <div className="card-label">Projected claims</div>
+                        <div className="card-label">Monthly projected claims</div>
                         <div className="card-value text-lg">
-                          {formatCompactCurrency(financials.projectedClaimsCents)}
+                          {`$${Math.round(monthlyProjectedClaimsUsd).toLocaleString()}`}
                         </div>
                       </div>
                       <div>
-                        <div className="card-label">Avoided claims</div>
+                        <div className="card-label">Monthly net profit</div>
                         <div className="card-value text-lg">
-                          {formatCurrency(state.cohort.projected_savings_cents, { sign: true })}
+                          {`${monthlyNetProfitUsd < 0 ? "-" : ""}$${Math.round(Math.abs(monthlyNetProfitUsd)).toLocaleString()}`}
                         </div>
                       </div>
                     </div>
                   ) : null}
+                </div>
+                <div className="card-copy flex flex-wrap gap-4">
+                  <span className="inline-flex items-center gap-2">
+                    <span className="inline-block h-2 w-2 rounded-full bg-[rgba(79,70,229,0.6)]" />
+                    Baseline claims
+                  </span>
+                  <span className="inline-flex items-center gap-2">
+                    <span className="inline-block h-2 w-2 rounded-full bg-[rgba(29,158,117,0.75)]" />
+                    Projected claims
+                  </span>
+                  <span className="inline-flex items-center gap-2">
+                    <span className="inline-block h-2 w-2 rounded-full bg-[var(--risk-low)]" />
+                    Net profit
+                  </span>
                 </div>
                 <div className="chart-shell">
                   <ResponsiveContainer width="100%" height="100%">
@@ -391,49 +518,50 @@ export default function InsurerDashboard() {
           </section>
         ) : null}
 
-        <AnimatePresence>
-          {selectedMember ? (
-            <>
-              <motion.button
-                type="button"
-                className="drawer-backdrop"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => setSelectedMember(null)}
-              />
-              <motion.aside
-                className="glass-card member-drawer"
-                initial={{ x: 30, opacity: 0 }}
-                animate={{ x: 0, opacity: 1 }}
-                exit={{ x: 30, opacity: 0 }}
-                transition={{ duration: 0.25, ease: "easeOut" }}
-              >
-                <div className="event-feed">
-                  <div>
-                    <div className="card-label">Member drill-down</div>
-                    <h2 className="text-2xl font-semibold text-ink">{selectedMember.email || `member-${selectedMember.id}`}</h2>
-                    <div className="card-copy">Member ID {selectedMember.id}</div>
-                  </div>
-                  <RiskBadge level={cnRiskFromBand(selectedMember.risk_band)} />
-                  <div className="glass-card kpi-card">
-                    <div className="card-label">Current score</div>
-                    <div className="card-value">{(selectedMember.rolling_score ?? 0).toFixed(1)}</div>
-                    <div className="card-copy">Premium delta {formatCurrency(premiumDelta(selectedMember), { sign: true })}</div>
-                  </div>
-                  <div className="glass-card chart-card">
-                    <div className="card-label">Score history</div>
-                    <TrendChart data={buildMemberTrend(selectedMember)} dataKey="score" risk={cnRiskFromBand(selectedMember.risk_band)} />
-                  </div>
-                  <div className="glass-card why-card">
-                    <div className="card-label">Top contributing food events</div>
-                    <div className="card-copy">Fast food density, beverage load, and overnight ordering cadence remain the biggest drivers for this member.</div>
-                  </div>
+        {selectedMember ? (
+          <>
+            <button
+              type="button"
+              className="drawer-backdrop"
+              onClick={() => {
+                setSelectedMember(null);
+                setDrawerPosition(null);
+                setDrawerAnchorRect(null);
+              }}
+            />
+            <aside
+              ref={drawerRef}
+              className="glass-card member-drawer"
+              style={
+                drawerPosition
+                  ? { top: `${drawerPosition.top}px`, left: `${drawerPosition.left}px`, right: "auto" }
+                  : undefined
+              }
+            >
+              <div className="event-feed">
+                <div>
+                  <div className="card-label">Member drill-down</div>
+                  <h2 className="text-2xl font-semibold text-ink">{selectedMember.email || `member-${selectedMember.id}`}</h2>
+                  <div className="card-copy">Member ID {selectedMember.id}</div>
                 </div>
-              </motion.aside>
-            </>
-          ) : null}
-        </AnimatePresence>
+                <RiskBadge level={cnRiskFromBand(selectedMember.risk_band)} />
+                <div className="glass-card kpi-card">
+                  <div className="card-label">Current score</div>
+                  <div className="card-value">{(selectedMember.rolling_score ?? 0).toFixed(1)}</div>
+                  <div className="card-copy">Premium delta {formatCurrency(premiumDelta(selectedMember), { sign: true })}</div>
+                </div>
+                <div className="glass-card chart-card">
+                  <div className="card-label">Score history</div>
+                  <TrendChart data={buildMemberTrend(selectedMember)} dataKey="score" risk={cnRiskFromBand(selectedMember.risk_band)} />
+                </div>
+                <div className="glass-card why-card">
+                  <div className="card-label">Top contributing food events</div>
+                  <div className="card-copy">Fast food density, beverage load, and overnight ordering cadence remain the biggest drivers for this member.</div>
+                </div>
+              </div>
+            </aside>
+          </>
+        ) : null}
       </PageTransition>
     </AppShell>
   );
@@ -442,8 +570,8 @@ export default function InsurerDashboard() {
 function InsurerSkeleton() {
   return (
     <>
-      <section className="kpi-strip kpi-strip--five">
-        {Array.from({ length: 5 }, (_, index) => (
+      <section className="kpi-strip kpi-strip--four">
+        {Array.from({ length: 4 }, (_, index) => (
           <div key={index} className="skeleton-card skeleton-h-sm" />
         ))}
       </section>
