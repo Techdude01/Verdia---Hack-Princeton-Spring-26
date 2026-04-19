@@ -58,15 +58,58 @@ def _build_scoring_evidence(event: models.FoodEvent) -> dict | None:
     raw = event.raw_json or {}
     if not isinstance(raw, dict):
         return None
+
+    def _trim_text(value: object, max_chars: int) -> str | None:
+        if not isinstance(value, str):
+            return None
+        compact = re.sub(r"\s+", " ", value).strip()
+        if not compact:
+            return None
+        return compact[:max_chars]
+
+    item_hint = _trim_text(raw.get("item_hint"), 80)
+    context_item = _trim_text(raw.get("vision_context_item_name"), 80)
+    vision_notes = _trim_text(raw.get("vision_notes"), 180)
+    vision_ocr_text = _trim_text(raw.get("vision_ocr_text"), 120)
+    serving_unit = _trim_text(raw.get("vision_serving_unit"), 24)
+
+    ingredients_raw = raw.get("vision_ingredients")
+    ingredients: list[str] = []
+    if isinstance(ingredients_raw, list):
+        for part in ingredients_raw[:6]:
+            trimmed = _trim_text(part, 40)
+            if trimmed:
+                ingredients.append(trimmed)
+
+    items_raw = raw.get("vision_items")
+    vision_items: list[dict[str, object]] = []
+    if isinstance(items_raw, list):
+        for item in items_raw[:3]:
+            if not isinstance(item, dict):
+                continue
+            name = _trim_text(item.get("name"), 60)
+            if not name:
+                continue
+            compact_item: dict[str, object] = {"name": name}
+            quantity = item.get("quantity")
+            if isinstance(quantity, (int, float)):
+                compact_item["quantity"] = round(float(quantity), 2)
+            unit = _trim_text(item.get("serving_unit"), 16)
+            if unit:
+                compact_item["unit"] = unit
+            vision_items.append(compact_item)
+
+    confidence = raw.get("vision_confidence")
+    vision_confidence = round(float(confidence), 2) if isinstance(confidence, (int, float)) else None
     evidence = {
-        "item_hint": raw.get("item_hint"),
-        "vision_context": raw.get("vision_context"),
-        "vision_items": raw.get("vision_items"),
-        "vision_notes": raw.get("vision_notes"),
-        "vision_ocr_text": raw.get("vision_ocr_text"),
-        "vision_ingredients": raw.get("vision_ingredients"),
-        "vision_serving_unit": raw.get("vision_serving_unit"),
-        "vision_confidence": raw.get("vision_confidence"),
+        "item_hint": item_hint,
+        "vision_context_item_name": context_item,
+        "vision_items": vision_items or None,
+        "vision_notes": vision_notes,
+        "vision_ocr_text": vision_ocr_text,
+        "vision_ingredients": ingredients or None,
+        "vision_serving_unit": serving_unit,
+        "vision_confidence": vision_confidence,
     }
     cleaned = {k: v for k, v in evidence.items() if v not in (None, "", [], {})}
     return cleaned or None

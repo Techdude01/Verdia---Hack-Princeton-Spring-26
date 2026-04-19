@@ -31,8 +31,8 @@ services:
     build: ./api
     env_file: ./.env
     environment:
-      DATABASE_URL: ${DATABASE_URL}
-      REDIS_URL: ${REDIS_URL}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://mcb:mcb@postgres:5432/mcb}
+      REDIS_URL: ${REDIS_URL:-}
     # Lets the API reach Ollama on the host via host.docker.internal (Linux + Mac/Win).
     extra_hosts:
       - "host.docker.internal:host-gateway"

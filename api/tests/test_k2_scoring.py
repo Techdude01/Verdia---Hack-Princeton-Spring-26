@@ -64,6 +64,13 @@ def test_reasoning_placeholder_is_rejected():
         raise AssertionError("Expected placeholder reasoning to be rejected")
 
 
+def test_not_food_placeholder_reasoning_is_retried():
+    with pytest.raises(ValueError, match="template placeholder"):
+        gemini._parse_score_response(
+            '{"not_food": true, "reasoning": "<one sentence why it is not a food or drink>"}'
+        )
+
+
 def test_score_food_uses_chat_response(monkeypatch):
     monkeypatch.setattr(gemini.settings, "K2THINK_API_KEY", "test-key")
     monkeypatch.setattr(gemini.settings, "K2THINK_MODEL", "test-model")
@@ -228,3 +235,22 @@ async def test_scan_food_image_falls_back_when_ollama_errors(monkeypatch):
     assert result.item_name == "protein shake"
     assert result.confidence == 0.0
     assert result.model_version == "heuristic-v1"
+
+
+@pytest.mark.asyncio
+async def test_score_food_sync_wrapper_works_inside_running_loop(monkeypatch):
+    async def _fake_score_food_async(*_args, **_kwargs):
+        return gemini.FoodScoreResult(
+            metabolic_risk_score=31,
+            glycemic_impact="low",
+            reasoning="Stubbed result from async scorer.",
+            model_version="test-model",
+        )
+
+    monkeypatch.setattr(gemini, "score_food_async", _fake_score_food_async)
+
+    result = gemini.score_food("Loop-safe item")
+
+    assert result.metabolic_risk_score == 31
+    assert result.glycemic_impact == "low"
+    assert result.model_version == "test-model"

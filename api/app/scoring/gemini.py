@@ -11,6 +11,7 @@ import asyncio
 import base64
 import json
 import logging
+import threading
 from collections import OrderedDict
 from dataclasses import dataclass
 from io import BytesIO
@@ -233,14 +234,13 @@ def _prompt(
     conditions = ", ".join(profile.get("conditions", []) or ["none"])
     prompt = (
         "You are a clinical nutrition assistant scoring purchased foods for metabolic risk.\n"
-        "Use the tavily_search tool when the product is branded, ambiguous, or needs external facts.\n"
         "IMPORTANT: If the item is NOT a food or drink (e.g. furniture, electronics, clothing, toiletries), "
-        "return ONLY: {\"not_food\": true, \"reasoning\": \"<one sentence why it is not a food or drink>\"}\n"
+        "return ONLY: {\"not_food\": true, \"reasoning\": \"one concise sentence why it is not a food or drink\"}\n"
         "Otherwise return strict JSON with keys: metabolic_risk_score, glycemic_impact, reasoning.\n"
         "Rules:\n"
         "- metabolic_risk_score must be an integer from 0 to 100 where higher is worse.\n"
         "- glycemic_impact must be one of: low, medium, high.\n"
-        "- reasoning must be one sentence grounded in glycemic load, refined carbohydrates, added sugar, fiber, and portion size.\n"
+        "- reasoning must be one short sentence (<=22 words) grounded in glycemic load, refined carbohydrates, added sugar, fiber, and portion size.\n"
         "- Be specific to the food and user context.\n"
         "- If image evidence is present and the provided food name is generic or uncertain, infer the most likely food from evidence before scoring.\n"
         "- Treat OCR as noisy unless clearly plausible for the pictured item.\n"
@@ -248,10 +248,12 @@ def _prompt(
         f"User context: age={age}, baseline_A1C={a1c}, existing_conditions={conditions}\n"
         f"Food: {item_name} (SKU {sku or 'n/a'}), quantity={quantity}"
     )
+    if settings.K2THINK_USE_AGENT:
+        prompt += "\nIf needed, you may use tavily_search for external product facts."
     if evidence:
         prompt += (
             "\nAdditional evidence from image/OCR (use when relevant and trustworthy):\n"
-            f"{json.dumps(evidence, ensure_ascii=False)}"
+            f"{json.dumps(evidence, ensure_ascii=False, separators=(',', ':'))}"
         )
     return prompt
 
@@ -278,7 +280,11 @@ def _parse_score_response(text: str) -> FoodScoreResult:
             cleaned = cleaned[4:].strip()
     data = _extract_first_json_object(cleaned)
     if data.get("not_food"):
-        raise NotFoodError(data.get("reasoning", "Item is not a food or drink."))
+        reason = str(data.get("reasoning", "")).strip() or "Item is not a food or drink."
+        lowered = reason.lower()
+        if "<one sentence" in lowered or "one sentence why it is not a food or drink" in lowered:
+            raise ValueError("K2 Think returned template placeholder for not_food reasoning")
+        raise NotFoodError(reason)
     score = int(data["metabolic_risk_score"])
     score = max(0, min(100, score))
     impact = str(data.get("glycemic_impact", "medium")).lower()
@@ -744,30 +750,24 @@ def _build_score_messages(prompt: str) -> list[dict[str, str]]:
     ]
 
 
-async def _k2_chat_json(prompt: str) -> str:
-    """Single-shot async K2 Think chat that returns the model text."""
-    payload = {
-        "model": settings.K2THINK_MODEL,
-        "stream": False,
-        "temperature": 0.1,
-        "messages": _build_score_messages(prompt),
-        "response_format": {"type": "json_object"},
-    }
-    headers = {
-        "Authorization": f"Bearer {settings.K2THINK_API_KEY}",
-        "Content-Type": "application/json",
-    }
-    timeout = httpx.Timeout(
-        max(2.0, float(settings.K2THINK_TIMEOUT_SECONDS)),
-        connect=2.0,
-    )
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        response = await client.post(
-            settings.K2THINK_API_URL, json=payload, headers=headers
+def _extract_k2_stream_text(event: dict[str, Any]) -> str:
+    choices = event.get("choices") or []
+    if not choices:
+        return ""
+    delta = choices[0].get("delta") or {}
+    content = delta.get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            part.get("text", "") if isinstance(part, dict) else str(part)
+            for part in content
         )
-        response.raise_for_status()
-        data = response.json()
-    choices = data.get("choices") or []
+    return ""
+
+
+def _extract_k2_non_stream_text(payload: dict[str, Any]) -> str:
+    choices = payload.get("choices") or []
     if not choices:
         raise ValueError("K2 Think returned no choices")
     message = choices[0].get("message") or {}
@@ -778,6 +778,63 @@ async def _k2_chat_json(prompt: str) -> str:
             for part in content
         )
     text = str(content or "").strip()
+    if not text:
+        raise ValueError("K2 Think returned empty content")
+    return text
+
+
+async def _k2_chat_json(prompt: str) -> str:
+    """Single-shot async K2 Think chat that returns the model text."""
+    payload = {
+        "model": settings.K2THINK_MODEL,
+        "stream": True,
+        "temperature": 0.1,
+        "messages": _build_score_messages(prompt),
+        "max_tokens": max(40, int(settings.K2THINK_MAX_OUTPUT_TOKENS)),
+    }
+    headers = {
+        "Authorization": f"Bearer {(settings.K2THINK_API_KEY or '').strip()}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    timeout = httpx.Timeout(
+        max(2.0, float(settings.K2THINK_TIMEOUT_SECONDS)),
+        connect=2.0,
+    )
+    chunks: list[str] = []
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        async with client.stream(
+            "POST",
+            settings.K2THINK_API_URL,
+            json=payload,
+            headers=headers,
+        ) as response:
+            response.raise_for_status()
+            async for line in response.aiter_lines():
+                if not line:
+                    continue
+                line = line.strip()
+                if line.startswith("data:"):
+                    line = line[5:].strip()
+                if not line or line == "[DONE]":
+                    continue
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+
+                streamed = _extract_k2_stream_text(event)
+                if streamed:
+                    chunks.append(streamed)
+                    continue
+
+                # Some gateways return a single non-stream payload even when stream=true.
+                try:
+                    return _extract_k2_non_stream_text(event)
+                except ValueError:
+                    continue
+
+    text = "".join(chunks).strip()
     if not text:
         raise ValueError("K2 Think returned empty content")
     return text
@@ -806,7 +863,8 @@ async def score_food_async(
     """Fast async scoring with cache + single LLM round-trip + heuristic fallback."""
     profile = profile or {}
 
-    if not settings.K2THINK_API_KEY:
+    api_key = (settings.K2THINK_API_KEY or "").strip()
+    if not api_key or api_key.lower().startswith("your-"):
         log.warning(
             "K2THINK_API_KEY not set; using heuristic scorer for '%s'", item_name
         )
@@ -871,6 +929,25 @@ def score_food(
         profile=profile,
         evidence=evidence,
     )
-    if loop is None:
+    if loop is None or not loop.is_running():
         return asyncio.run(coro)
-    return asyncio.run_coroutine_threadsafe(coro, loop).result()
+
+    result: FoodScoreResult | None = None
+    error: BaseException | None = None
+
+    def _runner() -> None:
+        nonlocal result, error
+        try:
+            result = asyncio.run(coro)
+        except BaseException as exc:  # pragma: no cover - exercised via caller path
+            error = exc
+
+    thread = threading.Thread(target=_runner, daemon=True)
+    thread.start()
+    thread.join()
+
+    if error is not None:
+        raise error
+    if result is None:
+        raise RuntimeError("score_food_async completed without a result")
+    return result

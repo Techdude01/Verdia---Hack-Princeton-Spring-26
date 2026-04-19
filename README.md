@@ -53,6 +53,7 @@ Required/important env vars:
 | `CLERK_SECRET_KEY` | Yes (auth) | Clerk backend key |
 | `CLERK_JWKS_URL` | Yes (auth) | JWT verification |
 | `K2THINK_API_KEY` | No | If empty, heuristic scorer is used |
+| `K2THINK_MAX_OUTPUT_TOKENS` | No | Caps K2 completion size for faster responses (default `120`) |
 | `OLLAMA_API_URL` | No | Local Ollama chat endpoint for vision parsing (`http://localhost:11434/api/chat`, Docker-to-host often `http://host.docker.internal:11434/api/chat`) |
 | `OLLAMA_VISION_MODEL` | No | Local vision model (recommended: `gemma3:4b`) |
 | `OLLAMA_VISION_TIMEOUT_SECONDS` | No | Per-attempt timeout budget for local vision calls (default `8`) |

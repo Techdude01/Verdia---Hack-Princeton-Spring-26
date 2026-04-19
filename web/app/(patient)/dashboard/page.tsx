@@ -36,6 +36,7 @@ type ScoreUpdatePayload = {
   premium?: { baseline_cents: number; adjusted_cents: number; credit_cents: number };
   food_score?: { score: number; glycemic_impact: string; reasoning: string; model: string };
   scoring_status?: string;
+  reason?: string;
   ts?: string;
 };
 
@@ -115,7 +116,20 @@ export default function PatientDashboard() {
                   glycemic_impact: payload.food_score?.glycemic_impact ?? event.glycemic_impact,
                   reasoning: payload.food_score?.reasoning ?? event.reasoning,
                   model: payload.food_score?.model ?? event.model,
-                  scoring_status: "scored",
+                  scoring_status: payload.scoring_status ?? "scored",
+                }
+              : event,
+          );
+        } else if (payload.event_id != null && payload.scoring_status) {
+          dashboard.events = dashboard.events.map((event) =>
+            event.id === payload.event_id
+              ? {
+                  ...event,
+                  scoring_status: payload.scoring_status,
+                  reasoning:
+                    payload.scoring_status === "failed"
+                      ? payload.reason ?? event.reasoning
+                      : event.reasoning,
                 }
               : event,
           );
@@ -152,6 +166,20 @@ export default function PatientDashboard() {
       socket.off("score_update", onScoreUpdate);
     };
   }, [handleLiveScoreUpdate, socket]);
+
+  useEffect(() => {
+    if (!state) return;
+    const hasInFlightScoring = state.dashboard.events.some(
+      (event) => event.scoring_status === "pending" || event.scoring_status === "scoring",
+    );
+    if (!hasInFlightScoring) return;
+
+    const interval = window.setInterval(() => {
+      void loadDashboard();
+    }, 3000);
+
+    return () => window.clearInterval(interval);
+  }, [loadDashboard, state]);
 
   const scoreSeries = useMemo(() => toChartSeries(state?.trends.scores ?? []), [state]);
   const trendDelta = useMemo(() => {
@@ -369,4 +397,3 @@ function PatientDashboardSkeleton() {
     </>
   );
 }
-

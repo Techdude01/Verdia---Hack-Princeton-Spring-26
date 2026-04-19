@@ -6,7 +6,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     DATABASE_URL: str = "postgresql+psycopg://mcb:mcb@postgres:5432/mcb"
-    REDIS_URL: str = "redis://redis:6379/0"
+    REDIS_URL: str = ""
 
     K2THINK_API_KEY: str = ""
     K2THINK_MODEL: str = "MBZUAI-IFM/K2-Think-v2"
@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     K2THINK_USE_AGENT: bool = False
     K2THINK_TIMEOUT_SECONDS: float = 12.0
     K2THINK_MAX_RETRIES: int = 1
+    K2THINK_MAX_OUTPUT_TOKENS: int = 120
     SCORE_CACHE_SIZE: int = 4096
     OLLAMA_API_URL: str = "http://localhost:11434/api/chat"
     OLLAMA_VISION_MODEL: str = "gemma4:e4b"
