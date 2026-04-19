@@ -283,9 +283,21 @@ export function buildPreviewTrend(base: number, count = 7) {
 
 export function buildMemberTrend(member: InsurerMember) {
   const baseline = member.rolling_score ?? 56;
+  const phase = (member.id % 17) * 0.37;
+  const amplitude = 2.6 + ((member.id % 5) * 0.55);
+  const slope = ((member.id % 7) - 3) * 0.22;
   return Array.from({ length: 8 }, (_, index) => ({
     label: `W${index + 1}`,
-    score: Math.max(10, Math.min(95, baseline + (index - 3) * 1.2 + Math.cos(index) * 4)),
+    score: Math.max(
+      10,
+      Math.min(
+        95,
+        baseline +
+          (index - 3.5) * slope +
+          Math.sin(index * 0.95 + phase) * amplitude +
+          Math.cos(index * 0.52 + phase * 0.6) * 1.6,
+      ),
+    ),
   }));
 }
 

@@ -12,7 +12,7 @@ export function CohortHeatmap({
 }: {
   members: InsurerMember[];
   columns?: number;
-  onSelect: (member: InsurerMember) => void;
+  onSelect: (member: InsurerMember, anchorRect?: DOMRect) => void;
 }) {
   return (
     <div className="heatmap-grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
@@ -22,7 +22,7 @@ export function CohortHeatmap({
           type="button"
           className="heatmap-cell"
           data-level={cnRiskFromBand(member.risk_band)}
-          onClick={() => onSelect(member)}
+          onClick={(event) => onSelect(member, event.currentTarget.getBoundingClientRect())}
           whileHover={{ scale: 1.04 }}
           whileTap={{ scale: 0.98 }}
           transition={{ duration: 0.14, ease: "easeOut" }}

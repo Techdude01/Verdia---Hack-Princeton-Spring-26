@@ -67,7 +67,7 @@ export function TrendChart({
   const ticks = useNumericTimeAxis ? buildEvenTicks(minMs, maxMs, 6) : undefined;
   const tickFormatter = useNumericTimeAxis ? makeTickFormatter(maxMs - minMs) : undefined;
   return (
-    <div className="chart-shell">
+    <div className={compact ? "chart-shell chart-shell--compact" : "chart-shell"}>
       <ResponsiveContainer width="100%" height="100%">
         <AreaChart data={data}>
           <defs>
