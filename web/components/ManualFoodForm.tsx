@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { PenLine } from "lucide-react";
+import { Camera, Loader2, PenLine } from "lucide-react";
 
 import { useApi } from "@/lib/api";
 
@@ -11,6 +11,7 @@ export function ManualFoodForm({ onAddedAction }: { onAddedAction: () => void })
   const [item, setItem] = useState("");
   const [qty, setQty] = useState(1);
   const [loading, setLoading] = useState(false);
+  const [imageLoading, setImageLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   async function submit(e: React.FormEvent) {
@@ -30,6 +31,27 @@ export function ManualFoodForm({ onAddedAction }: { onAddedAction: () => void })
       setErr(e.message || "Failed");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function uploadImage(file: File | null) {
+    if (!file) return;
+    setImageLoading(true);
+    setErr(null);
+    try {
+      const formData = new FormData();
+      formData.append("image", file);
+      formData.append("quantity", String(qty));
+      if (item.trim()) formData.append("item_hint", item.trim());
+      await request("/patient/food/image", {
+        method: "POST",
+        body: formData,
+      });
+      onAddedAction();
+    } catch (e: any) {
+      setErr(e.message || "Image upload failed");
+    } finally {
+      setImageLoading(false);
     }
   }
 
@@ -75,13 +97,33 @@ export function ManualFoodForm({ onAddedAction }: { onAddedAction: () => void })
           onChange={(e) => setQty(parseInt(e.target.value || "1", 10))}
         />
         <button
-          disabled={loading || !item.trim()}
+          disabled={loading || imageLoading || !item.trim()}
           className="inline-flex items-center justify-center rounded-2xl border border-[rgba(14,116,144,0.3)] bg-[linear-gradient(120deg,rgb(14,116,144),rgb(16,185,129))] px-5 py-3 font-semibold text-white shadow-[0_10px_24px_rgba(14,116,144,0.24)] transition-transform duration-200 hover:-translate-y-0.5 disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {loading ? "Adding…" : "Add purchase"}
         </button>
       </div>
-      <div className="mt-2 text-xs text-[var(--color-ink-muted)]">Quantity updates the total if you bought more than one.</div>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--color-border)] bg-white/80 px-3 py-2 text-xs font-medium text-[var(--color-ink-soft)] transition-colors hover:border-[var(--accent-primary)]">
+          {imageLoading ? <Loader2 size={14} className="animate-spin" /> : <Camera size={14} />}
+          {imageLoading ? "Scanning photo…" : "Upload / take photo"}
+          <input
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            disabled={loading || imageLoading}
+            onChange={(e) => {
+              const file = e.target.files?.[0] ?? null;
+              void uploadImage(file);
+              e.currentTarget.value = "";
+            }}
+          />
+        </label>
+        <div className="text-xs text-[var(--color-ink-muted)]">
+          Quantity updates totals. Photo uses Gemma vision, then runs the same scoring pipeline.
+        </div>
+      </div>
       {err && <div className="mt-2 text-sm text-red-400">{err}</div>}
     </motion.form>
   );

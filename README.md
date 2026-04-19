@@ -16,6 +16,7 @@ Why it exists: static wellness discounts are blunt. Verdia links verified purcha
 ## Features
 - Real-time patient score updates (Socket.IO)
 - Food-event reasoning with K2 Think + Tavily lookup
+- Image-based food capture via local Ollama (Gemma 4B) that feeds the same scoring pipeline
 - 7-day rolling risk score + ADA risk banding
 - Premium adjustment logic + mock EDI 835 remittance output
 - Role-based dashboards (`patient`, `insurer`)
@@ -52,6 +53,8 @@ Required/important env vars:
 | `CLERK_SECRET_KEY` | Yes (auth) | Clerk backend key |
 | `CLERK_JWKS_URL` | Yes (auth) | JWT verification |
 | `K2THINK_API_KEY` | No | If empty, heuristic scorer is used |
+| `OLLAMA_API_URL` | No | Local Ollama chat endpoint for vision parsing (`http://localhost:11434/api/chat`, Docker-to-host often `http://host.docker.internal:11434/api/chat`) |
+| `OLLAMA_VISION_MODEL` | No | Local vision model (recommended: `gemma3:4b`) |
 | `TAVILY_API_KEY` | No | Improves branded/ambiguous product lookup |
 | `REDIS_URL` | No | Enables realtime pub/sub fanout |
 | `KNOT_CLIENT_ID` / `KNOT_SECRET` | No | Knot sandbox integration |
@@ -67,6 +70,7 @@ Use the 3000 URL in your phone browser. Set `NEXT_PUBLIC_API_URL` and `NEXT_PUBL
 Core routes:
 - `GET /health` — API health check
 - `POST /patient/food` — create food event and trigger scoring pipeline
+- `POST /patient/food/image` — upload/take photo, extract food with local Ollama vision, then trigger same scoring pipeline
 - `POST /patient/knot/session` — create Knot session (stub if creds missing)
 - `GET /insurer/cohort` — cohort metrics
 - `GET /insurer/claims` — claims/remittance history

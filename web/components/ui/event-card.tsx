@@ -21,6 +21,7 @@ export function EventCard({ event }: { event: FoodEvent }) {
   const [open, setOpen] = useState(false);
   const delta = deltaFromScore(event.score);
   const level = useMemo(() => riskFromScore(event.score ?? 52), [event.score]);
+  const sourceLabel = event.source === "image" ? "Image upload" : "Manual entry";
 
   return (
     <motion.article
@@ -35,7 +36,7 @@ export function EventCard({ event }: { event: FoodEvent }) {
         <div>
           <div className="font-semibold text-ink">{event.item_name}</div>
           <div className="card-copy">
-            {event.merchant || "Manual entry"} · {formatTimestamp(event.occurred_at)}
+            {event.merchant || sourceLabel} · {formatTimestamp(event.occurred_at)}
           </div>
         </div>
         <div className="impact-chip" data-positive={delta >= 0}>

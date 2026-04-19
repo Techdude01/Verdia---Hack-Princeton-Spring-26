@@ -14,6 +14,15 @@ function resolveApiUrl() {
   return "http://localhost:8000";
 }
 
+function isNgrokUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname.endsWith(".ngrok-free.app");
+  } catch {
+    return false;
+  }
+}
+
 export function useApi() {
   const { getToken, userId } = useAuth();
 
@@ -29,6 +38,7 @@ export function useApi() {
         /* Clerk not configured */
       }
       const headers = new Headers(init.headers || {});
+      const isFormData = typeof FormData !== "undefined" && init.body instanceof FormData;
       if (token) {
         headers.set("Authorization", `Bearer ${token}`);
       }
@@ -36,8 +46,14 @@ export function useApi() {
       const demoId = userId || "demo-patient";
       const role = path.startsWith("/insurer") ? "insurer" : "patient";
       headers.set("X-Demo-User", `${demoId}:${role}:demo@example.com`);
-      headers.set("Content-Type", "application/json");
-      const res = await fetch(`${resolveApiUrl()}${path}`, { ...init, headers });
+      if (!isFormData && !headers.has("Content-Type")) {
+        headers.set("Content-Type", "application/json");
+      }
+      const targetUrl = `${resolveApiUrl()}${path}`;
+      if (isNgrokUrl(targetUrl)) {
+        headers.set("ngrok-skip-browser-warning", "true");
+      }
+      const res = await fetch(targetUrl, { ...init, headers });
       if (!res.ok) {
         const text = await res.text();
         throw new Error(`${res.status} ${res.statusText}: ${text}`);

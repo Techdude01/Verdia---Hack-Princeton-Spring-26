@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     K2THINK_API_KEY: str = ""
     K2THINK_MODEL: str = "MBZUAI-IFM/K2-Think-v2"
     K2THINK_API_URL: str = "https://api.k2think.ai/v1/chat/completions"
+    OLLAMA_API_URL: str = "http://localhost:11434/api/chat"
+    OLLAMA_VISION_MODEL: str = "gemma3:4b"
     TAVILY_API_KEY: str = ""
     TAVILY_API_URL: str = "https://api.tavily.com/search"
 

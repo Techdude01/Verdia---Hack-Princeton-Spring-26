@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
@@ -191,6 +191,63 @@ def add_food(
         quantity=body.quantity,
         occurred_at=datetime.utcnow(),
         raw_json={"manual": True},
+    )
+    db.add(event)
+    db.commit()
+    db.refresh(event)
+
+    summary = pipeline.process_food_event(db, event)
+    r = get_redis()
+    if r is not None:
+        pipeline.publish_score_update(r, user.id, summary)
+    return summary
+
+
+@router.post("/food/image")
+async def add_food_image(
+    image: UploadFile = File(...),
+    quantity: float = Form(1.0),
+    item_hint: str | None = Form(None),
+    merchant: str | None = Form(None),
+    user: models.User = Depends(require_role("patient")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    if not image.content_type or not image.content_type.startswith("image/"):
+        raise HTTPException(status_code=422, detail="image must be an image/* file")
+    image_bytes = await image.read()
+    if not image_bytes:
+        raise HTTPException(status_code=422, detail="uploaded image is empty")
+    if len(image_bytes) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="uploaded image must be <= 10MB")
+
+    inferred = pipeline.infer_food_from_image(
+        image_bytes=image_bytes,
+        mime_type=image.content_type,
+        profile=user.profile_json or {},
+        item_hint=item_hint,
+    )
+    resolved_quantity = quantity if quantity > 0 else inferred.quantity
+    if resolved_quantity <= 0:
+        resolved_quantity = 1.0
+
+    event = models.FoodEvent(
+        user_id=user.id,
+        source="image",
+        sku=None,
+        merchant=merchant,
+        item_name=inferred.item_name,
+        quantity=resolved_quantity,
+        occurred_at=datetime.utcnow(),
+        raw_json={
+            "image_upload": True,
+            "filename": image.filename,
+            "mime_type": image.content_type,
+            "bytes": len(image_bytes),
+            "item_hint": item_hint,
+            "vision_model": inferred.model_version,
+            "vision_quantity": inferred.quantity,
+            "vision_reasoning": inferred.reasoning,
+        },
     )
     db.add(event)
     db.commit()

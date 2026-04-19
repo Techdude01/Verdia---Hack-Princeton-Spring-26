@@ -11,6 +11,15 @@ def test_parse_k2_response_json():
     assert "glycemic load" in result.reasoning
 
 
+def test_parse_image_response_json():
+    result = gemini._parse_image_response(
+        '{"item_name":"Chicken Caesar Salad","quantity":1.0,"reasoning":"Visible leafy greens, grilled chicken, and dressing indicate a Caesar-style salad."}'
+    )
+    assert result.item_name == "Chicken Caesar Salad"
+    assert result.quantity == 1.0
+    assert "leafy greens" in result.reasoning
+
+
 def test_parse_k2_response_with_trailing_text():
     result = gemini._parse_score_response(
         '{"metabolic_risk_score": 41, "glycemic_impact": "medium", "reasoning": "Portion size and starch content produce a moderate glycemic response."}\n'
@@ -91,3 +100,36 @@ def test_score_food_retries_after_placeholder_reasoning(monkeypatch):
     assert result.model_version == "test-model"
     assert result.metabolic_risk_score == 61
     assert "moderate post-meal glucose rise" in result.reasoning
+
+
+def test_scan_food_image_uses_multimodal_response(monkeypatch):
+    monkeypatch.setattr(gemini.settings, "OLLAMA_VISION_MODEL", "gemma3:test")
+    monkeypatch.setattr(
+        gemini,
+        "_ollama_vision_chat",
+        lambda prompt, image_bytes: '{"item_name":"Avocado toast","quantity":1.5,"reasoning":"Toast slice with avocado spread is visible."}',
+    )
+
+    result = gemini.scan_food_image(
+        image_bytes=b"test-image",
+        mime_type="image/jpeg",
+        profile={"baseline_A1C": 5.8},
+        item_hint="breakfast toast",
+    )
+
+    assert result.item_name == "Avocado toast"
+    assert result.quantity == 1.5
+    assert result.model_version == "gemma3:test"
+
+
+def test_scan_food_image_falls_back_when_ollama_errors(monkeypatch):
+    monkeypatch.setattr(gemini, "_ollama_vision_chat", lambda prompt, image_bytes: (_ for _ in ()).throw(RuntimeError("ollama down")))
+
+    result = gemini.scan_food_image(
+        image_bytes=b"test-image",
+        mime_type="image/jpeg",
+        item_hint="protein shake",
+    )
+
+    assert result.item_name == "protein shake"
+    assert result.model_version == "heuristic-v1"

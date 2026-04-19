@@ -15,6 +15,20 @@ from app.insurance import pricing
 log = logging.getLogger(__name__)
 
 
+def infer_food_from_image(
+    image_bytes: bytes,
+    mime_type: str,
+    profile: dict,
+    item_hint: str | None = None,
+) -> gemini_mod.FoodImageResult:
+    return gemini_mod.scan_food_image(
+        image_bytes=image_bytes,
+        mime_type=mime_type,
+        profile=profile,
+        item_hint=item_hint,
+    )
+
+
 def process_food_event(db: Session, event: models.FoodEvent) -> dict:
     """Score a new food event end-to-end and return a summary payload.
 

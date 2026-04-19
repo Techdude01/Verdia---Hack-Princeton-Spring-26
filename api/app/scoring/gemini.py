@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import json
 import logging
+import base64
 from dataclasses import dataclass
 from typing import Any, Optional
+
+import httpx
 
 from app.config import get_settings
 from app.lib.llm import run_agent
@@ -17,6 +20,14 @@ settings = get_settings()
 class FoodScoreResult:
     metabolic_risk_score: int
     glycemic_impact: str
+    reasoning: str
+    model_version: str
+
+
+@dataclass
+class FoodImageResult:
+    item_name: str
+    quantity: float
     reasoning: str
     model_version: str
 
@@ -160,6 +171,99 @@ def _reasoning_is_incomplete(reasoning: str) -> bool:
         or "this food is ..." in lowered
         or lowered in {"this food is", "no reasoning provided."}
     )
+
+
+def _parse_image_response(text: str) -> FoodImageResult:
+    data = _extract_first_json_object(text.strip())
+    item_name = str(data.get("item_name", "")).strip()
+    if not item_name:
+        raise ValueError("Image scan response missing item_name")
+    quantity = float(data.get("quantity", 1.0))
+    if quantity <= 0:
+        quantity = 1.0
+    reasoning = str(data.get("reasoning", "")).strip() or "Scanned from uploaded image."
+    return FoodImageResult(
+        item_name=item_name[:255],
+        quantity=quantity,
+        reasoning=reasoning,
+        model_version=settings.OLLAMA_VISION_MODEL,
+    )
+
+
+def _fallback_image_result(item_hint: str | None, reason: str) -> FoodImageResult:
+    return FoodImageResult(
+        item_name=(item_hint or "").strip() or "Meal from uploaded photo",
+        quantity=1.0,
+        reasoning=reason,
+        model_version="heuristic-v1",
+    )
+
+
+def _ollama_vision_chat(prompt: str, image_bytes: bytes) -> str:
+    encoded_image = base64.b64encode(image_bytes).decode("ascii")
+    payload = {
+        "model": settings.OLLAMA_VISION_MODEL,
+        "stream": False,
+        "format": "json",
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "You are a nutrition image parser. "
+                    "Return strict JSON with keys: item_name, quantity, reasoning."
+                ),
+            },
+            {
+                "role": "user",
+                "content": prompt,
+                "images": [encoded_image],
+            },
+        ],
+    }
+    response = httpx.post(settings.OLLAMA_API_URL, json=payload, timeout=60.0)
+    response.raise_for_status()
+    data = response.json()
+    content = str((data.get("message") or {}).get("content", "")).strip()
+    if not content:
+        raise ValueError("Empty response content from Ollama vision model")
+    return content
+
+
+def scan_food_image(
+    image_bytes: bytes,
+    mime_type: str,
+    profile: Optional[dict[str, Any]] = None,
+    item_hint: Optional[str] = None,
+) -> FoodImageResult:
+    profile = profile or {}
+    hint = (item_hint or "").strip()
+    age = profile.get("age", 45)
+    a1c = profile.get("baseline_A1C", 5.9)
+    conditions = ", ".join(profile.get("conditions", []) or ["none"])
+    prompt = (
+        "Identify the primary food or drink in this image and estimate quantity.\n"
+        "Return strict JSON only with keys: item_name, quantity, reasoning.\n"
+        "Rules:\n"
+        "- item_name: concise, specific food name under 80 chars.\n"
+        "- quantity: numeric estimate in servings, default 1.0 if uncertain.\n"
+        "- reasoning: one sentence about visible cues.\n"
+        f"- image_mime_type: {mime_type}\n"
+        f"- user_context: age={age}, baseline_A1C={a1c}, existing_conditions={conditions}\n"
+    )
+    if hint:
+        prompt += f"- optional_user_hint: {hint}\n"
+
+    try:
+        text = _ollama_vision_chat(prompt, image_bytes)
+        parsed = _parse_image_response(text)
+        parsed.model_version = settings.OLLAMA_VISION_MODEL
+        return parsed
+    except Exception as exc:
+        log.exception("Ollama vision scan failed; using fallback label: %s", exc)
+        return _fallback_image_result(
+            hint,
+            "Image parsing failed locally; using hint/generic label so scoring can continue.",
+        )
 
 
 def _validated_score_result(result: FoodScoreResult) -> FoodScoreResult:
