@@ -21,6 +21,7 @@ import { useToast } from "@/components/ui/toast-provider";
 import { StructuralButton } from "@/components/ui/structural-button";
 import { ManualFoodForm } from "@/components/ManualFoodForm";
 import { KnotLinkButton } from "@/components/KnotLinkButton";
+import { PatientAccessPanel } from "@/components/patient-access-panel";
 import { ProfileSetupModal } from "@/components/ProfileSetupModal";
 import { AnimatePresence } from "framer-motion";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -258,7 +259,7 @@ export default function PatientDashboard() {
         <ProfileSetupModal onComplete={loadDashboard} />
       ) : null}
       <PageTransition>
-        {!state ? <PatientDashboardSkeleton /> : null}
+        {!state && !error ? <PatientDashboardSkeleton /> : null}
 
         {state ? (
           <>
@@ -439,12 +440,10 @@ export default function PatientDashboard() {
         ) : null}
 
         {error ? (
-          <section className="landing-section">
-            <div className="glass-card chart-card span-full">
-              <div className="card-label">Dashboard unavailable</div>
-              <div className="section-copy">{error}</div>
-            </div>
-          </section>
+          <PatientAccessPanel
+            title="This account cannot open the patient dashboard."
+            error={error}
+          />
         ) : null}
       </PageTransition>
     </AppShell>
