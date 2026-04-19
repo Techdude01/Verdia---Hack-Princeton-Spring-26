@@ -141,7 +141,7 @@ Pull requests are welcome. For major changes, open an issue first so scope and d
 docker compose exec api pytest
 ```
 
-## Roadmap
+## Future Changes
 - Edge CV verification of consumption (smart-bin)
 - ZK proof of healthy compliance
 - Nutrition-embedding generalization
