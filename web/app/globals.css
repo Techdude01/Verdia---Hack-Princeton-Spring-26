@@ -59,7 +59,7 @@
   --content-margin: clamp(1.25rem, 4vw, 4rem);
   --column-gap: 1.5rem;
 
-  --ticker-height: 28px;
+  --ticker-height: 0px;
   --nav-height: 52px;
   --page-top-offset: calc(var(--ticker-height) + var(--nav-height) + 2rem);
   --radius-card: 24px;
@@ -221,6 +221,7 @@ img {
 }
 
 .app-shell {
+  --ticker-height: 0px;
   position: relative;
   isolation: isolate;
   transform: translate3d(0, 0, 0);
@@ -229,6 +230,10 @@ img {
     color var(--theme-transition),
     background-color var(--theme-transition),
     filter var(--theme-transition);
+}
+
+.app-shell--with-ticker {
+  --ticker-height: 28px;
 }
 
 .role-theme-wash {
