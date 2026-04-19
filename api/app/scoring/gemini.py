@@ -13,6 +13,10 @@ log = logging.getLogger(__name__)
 settings = get_settings()
 
 
+class NotFoodError(ValueError):
+    """Raised when the item is not a food or drink."""
+
+
 @dataclass
 class FoodScoreResult:
     metabolic_risk_score: int
@@ -21,9 +25,22 @@ class FoodScoreResult:
     model_version: str
 
 
+_NON_FOOD_KEYWORDS = [
+    "chair", "table", "desk", "sofa", "couch", "lamp", "shelf", "cabinet",
+    "keyboard", "mouse", "monitor", "laptop", "phone", "charger", "cable",
+    "shirt", "pants", "shoes", "jacket", "sock", "hat", "glove",
+    "book", "pen", "pencil", "notebook", "folder", "stapler",
+    "shampoo", "soap", "toothpaste", "deodorant", "lotion", "razor",
+    "toy", "game", "lego", "puzzle", "doll",
+    "battery", "bulb", "outlet", "switch", "remote",
+]
+
+
 def _heuristic_score(item_name: str) -> FoodScoreResult:
     """Demo-safe fallback when K2 Think is unavailable."""
     name = item_name.lower()
+    if any(kw in name for kw in _NON_FOOD_KEYWORDS):
+        raise NotFoodError(f"'{item_name}' does not appear to be a food or drink.")
     high = [
         "soda",
         "coke",
@@ -104,7 +121,9 @@ def _prompt(item_name: str, sku: Optional[str], quantity: float, profile: dict[s
     return (
         "You are a clinical nutrition assistant scoring purchased foods for metabolic risk.\n"
         "Use the tavily_search tool when the product is branded, ambiguous, or needs external facts.\n"
-        "Return the final answer as strict JSON only with keys: metabolic_risk_score, glycemic_impact, reasoning.\n"
+        "IMPORTANT: If the item is NOT a food or drink (e.g. furniture, electronics, clothing, toiletries), "
+        "return ONLY: {\"not_food\": true, \"reasoning\": \"<one sentence why it is not a food or drink>\"}\n"
+        "Otherwise return strict JSON with keys: metabolic_risk_score, glycemic_impact, reasoning.\n"
         "Rules:\n"
         "- metabolic_risk_score must be an integer from 0 to 100 where higher is worse.\n"
         "- glycemic_impact must be one of: low, medium, high.\n"
@@ -137,6 +156,8 @@ def _parse_score_response(text: str) -> FoodScoreResult:
         if cleaned.lower().startswith("json"):
             cleaned = cleaned[4:].strip()
     data = _extract_first_json_object(cleaned)
+    if data.get("not_food"):
+        raise NotFoodError(data.get("reasoning", "Item is not a food or drink."))
     score = int(data["metabolic_risk_score"])
     score = max(0, min(100, score))
     impact = str(data.get("glycemic_impact", "medium")).lower()
@@ -201,6 +222,8 @@ def score_food(
                     log.warning("Retrying K2 Think scoring after invalid response for '%s': %s", item_name, exc)
                     continue
                 raise
+    except NotFoodError:
+        raise
     except Exception as exc:
         log.exception("K2 Think scoring failed; falling back to heuristic: %s", exc)
         return _heuristic_score(item_name)
