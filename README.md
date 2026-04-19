@@ -55,8 +55,8 @@ Required/important env vars:
 | `K2THINK_MAX_OUTPUT_TOKENS` | No | Caps K2 completion size for faster responses (default `120`) |
 | `K2THINK_MAX_CONCURRENT_REQUESTS` | No | Throttles concurrent K2 calls to reduce burst failures (default `3`) |
 | `OLLAMA_API_URL` | No | Local Ollama chat endpoint for vision parsing (`http://localhost:11434/api/chat`, Docker-to-host often `http://host.docker.internal:11434/api/chat`) |
-| `OLLAMA_VISION_MODEL` | No | Local vision model (recommended: `gemma3:4b`) |
-| `OLLAMA_VISION_TIMEOUT_SECONDS` | No | Per-attempt timeout budget for local vision calls (default `8`) |
+| `OLLAMA_VISION_MODEL` | No | Local vision model (default `gemma4:e4b`) |
+| `OLLAMA_VISION_TIMEOUT_SECONDS` | No | Per-attempt timeout budget for local vision calls (default `120`) |
 | `OLLAMA_VISION_MAX_RETRIES` | No | Retry count with backoff for local vision calls (default `3`) |
 | `VISION_MAX_CONCURRENT_REQUESTS` | No | Throttles concurrent vision calls for better multi-user stability (default `2`) |
 | `VISION_CONFIDENCE_THRESHOLD` | No | Below this, image flow requires user confirmation before scoring (default `0.50`) |
@@ -65,7 +65,8 @@ Required/important env vars:
 | `GEMINI_VISION_MODEL` | No | Cloud Gemma model name (default `gemma-4-31b-it`) |
 | `TAVILY_API_KEY` | No | Improves branded/ambiguous product lookup |
 | `REDIS_URL` | No | Enables realtime pub/sub fanout |
-| `KNOT_CLIENT_ID` / `KNOT_SECRET` | No | Knot sandbox integration |
+| `KNOT_CLIENT_ID` / `KNOT_SECRET` / `KNOT_WEBHOOK_SECRET` | No | Knot sandbox integration. Without them, `POST /patient/knot/session` returns a stub. |
+| `NEXT_PUBLIC_API_URL` / `NEXT_PUBLIC_WS_URL` | Yes (frontend) | Where the browser hits the API + Socket.IO. Use `http://localhost:8000` locally, or your ngrok HTTPS URL when demoing. |
 
 ### ngrok for mobile/demo
 ```bash
