@@ -1,4 +1,9 @@
-"""Compatibility wrapper for the shared K2 Think agentic scoring flow."""
+"""K2 Think scoring + multimodal vision parsing.
+
+Hot path is the single-call async `score_food_async`. The legacy agentic
+`run_agent` flow is kept for opt-in (`K2THINK_USE_AGENT=true`) when a task
+genuinely needs Tavily search; the default path is one HTTP round-trip.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +11,7 @@ import asyncio
 import base64
 import json
 import logging
+from collections import OrderedDict
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Any, Optional
@@ -352,15 +358,20 @@ def compute_effective_vision_confidence(
     return effective, reasons
 
 
+_VISION_MAX_DIMENSION = 1024
+_VISION_JPEG_QUALITY = 85
+
+
 def normalize_image_for_vision(image_bytes: bytes) -> tuple[bytes, str]:
+    """Downscale + JPEG-encode the upload so vision models stay fast."""
     try:
         with Image.open(BytesIO(image_bytes)) as image:
             normalized = ImageOps.exif_transpose(image)
             if normalized.mode != "RGB":
                 normalized = normalized.convert("RGB")
-            normalized.thumbnail((1920, 1920))
+            normalized.thumbnail((_VISION_MAX_DIMENSION, _VISION_MAX_DIMENSION))
             out = BytesIO()
-            normalized.save(out, format="JPEG", quality=95, optimize=True)
+            normalized.save(out, format="JPEG", quality=_VISION_JPEG_QUALITY, optimize=True)
     except UnidentifiedImageError as exc:
         raise ValueError("Unsupported image format") from exc
     return out.getvalue(), "image/jpeg"
@@ -673,13 +684,126 @@ def _validated_score_result(result: FoodScoreResult) -> FoodScoreResult:
     return result
 
 
-def score_food(
+_QUANTITY_BUCKETS: tuple[float, ...] = (0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0)
+
+
+def _bucket_quantity(quantity: float) -> float:
+    for bucket in _QUANTITY_BUCKETS:
+        if quantity <= bucket:
+            return bucket
+    return _QUANTITY_BUCKETS[-1]
+
+
+def _profile_band(profile: dict[str, Any]) -> str:
+    a1c = float(profile.get("baseline_A1C") or 5.9)
+    if a1c >= 6.5:
+        return "diabetic"
+    if a1c >= 5.7:
+        return "prediabetic"
+    return "normal"
+
+
+def _score_cache_key(
+    item_name: str,
+    sku: Optional[str],
+    quantity: float,
+    profile: dict[str, Any],
+) -> str:
+    name_key = (item_name or "").strip().lower()
+    sku_key = (sku or "").strip().lower()
+    return f"{name_key}|{sku_key}|{_bucket_quantity(quantity)}|{_profile_band(profile)}"
+
+
+_score_cache: "OrderedDict[str, FoodScoreResult]" = OrderedDict()
+
+
+def _cache_get(key: str) -> Optional[FoodScoreResult]:
+    result = _score_cache.get(key)
+    if result is not None:
+        _score_cache.move_to_end(key)
+    return result
+
+
+def _cache_put(key: str, value: FoodScoreResult) -> None:
+    _score_cache[key] = value
+    _score_cache.move_to_end(key)
+    while len(_score_cache) > settings.SCORE_CACHE_SIZE:
+        _score_cache.popitem(last=False)
+
+
+def _build_score_messages(prompt: str) -> list[dict[str, str]]:
+    return [
+        {
+            "role": "system",
+            "content": (
+                "You are a clinical nutrition assistant. "
+                "Reply with a single strict JSON object. No markdown, no prose."
+            ),
+        },
+        {"role": "user", "content": prompt},
+    ]
+
+
+async def _k2_chat_json(prompt: str) -> str:
+    """Single-shot async K2 Think chat that returns the model text."""
+    payload = {
+        "model": settings.K2THINK_MODEL,
+        "stream": False,
+        "temperature": 0.1,
+        "messages": _build_score_messages(prompt),
+        "response_format": {"type": "json_object"},
+    }
+    headers = {
+        "Authorization": f"Bearer {settings.K2THINK_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    timeout = httpx.Timeout(
+        max(2.0, float(settings.K2THINK_TIMEOUT_SECONDS)),
+        connect=2.0,
+    )
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        response = await client.post(
+            settings.K2THINK_API_URL, json=payload, headers=headers
+        )
+        response.raise_for_status()
+        data = response.json()
+    choices = data.get("choices") or []
+    if not choices:
+        raise ValueError("K2 Think returned no choices")
+    message = choices[0].get("message") or {}
+    content = message.get("content")
+    if isinstance(content, list):
+        content = "".join(
+            part.get("text", "") if isinstance(part, dict) else str(part)
+            for part in content
+        )
+    text = str(content or "").strip()
+    if not text:
+        raise ValueError("K2 Think returned empty content")
+    return text
+
+
+async def _score_food_via_agent(prompt: str) -> FoodScoreResult:
+    """Opt-in fallback that uses the agent loop (Tavily-capable)."""
+    agent_result = await asyncio.to_thread(run_agent, prompt, max_iterations=3)
+    if not agent_result.final_answer:
+        raise ValueError("Empty final answer from K2 Think agent")
+    return _validated_score_result(_parse_score_response(agent_result.final_answer))
+
+
+async def _score_food_via_chat(prompt: str) -> FoodScoreResult:
+    text = await _k2_chat_json(prompt)
+    return _validated_score_result(_parse_score_response(text))
+
+
+async def score_food_async(
     item_name: str,
     sku: Optional[str] = None,
     quantity: float = 1.0,
     profile: Optional[dict] = None,
     evidence: Optional[dict[str, Any]] = None,
 ) -> FoodScoreResult:
+    """Fast async scoring with cache + single LLM round-trip + heuristic fallback."""
     profile = profile or {}
 
     if not settings.K2THINK_API_KEY:
@@ -688,41 +812,65 @@ def score_food(
         )
         return _heuristic_score(item_name)
 
-    base_prompt = _prompt(
+    cache_key = _score_cache_key(item_name, sku, quantity, profile)
+    cached = _cache_get(cache_key) if not evidence else None
+    if cached is not None:
+        return cached
+
+    prompt = _prompt(
         item_name=item_name,
         sku=sku,
         quantity=quantity,
         profile=profile,
         evidence=evidence,
     )
+    runner = _score_food_via_agent if settings.K2THINK_USE_AGENT else _score_food_via_chat
+    max_attempts = max(1, int(settings.K2THINK_MAX_RETRIES) + 1)
 
+    last_exc: Exception | None = None
+    for attempt in range(max_attempts):
+        try:
+            result = await runner(prompt)
+            if not evidence:
+                _cache_put(cache_key, result)
+            return result
+        except NotFoodError:
+            raise
+        except Exception as exc:
+            last_exc = exc
+            log.warning(
+                "K2 Think scoring attempt %s/%s failed for '%s': %s",
+                attempt + 1,
+                max_attempts,
+                item_name,
+                exc,
+            )
+    log.exception(
+        "K2 Think scoring exhausted retries; falling back to heuristic: %s", last_exc
+    )
+    return _heuristic_score(item_name)
+
+
+def score_food(
+    item_name: str,
+    sku: Optional[str] = None,
+    quantity: float = 1.0,
+    profile: Optional[dict] = None,
+    evidence: Optional[dict[str, Any]] = None,
+) -> FoodScoreResult:
+    """Synchronous wrapper kept for legacy callers (tests, background threads)."""
     try:
-        for retry in (False, True):
-            prompt = base_prompt
-            if retry:
-                prompt += (
-                    "\n\nThe previous final answer was invalid or incomplete. "
-                    "Return strict JSON with one complete reasoning sentence and no ellipses."
-                )
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
 
-            try:
-                agent_result = run_agent(prompt, max_iterations=5)
-                if not agent_result.final_answer:
-                    raise ValueError("Empty final answer from K2 Think agent")
-                return _validated_score_result(
-                    _parse_score_response(agent_result.final_answer)
-                )
-            except Exception as exc:
-                if not retry:
-                    log.warning(
-                        "Retrying K2 Think scoring after invalid response for '%s': %s",
-                        item_name,
-                        exc,
-                    )
-                    continue
-                raise
-    except NotFoodError:
-        raise
-    except Exception as exc:
-        log.exception("K2 Think scoring failed; falling back to heuristic: %s", exc)
-        return _heuristic_score(item_name)
+    coro = score_food_async(
+        item_name=item_name,
+        sku=sku,
+        quantity=quantity,
+        profile=profile,
+        evidence=evidence,
+    )
+    if loop is None:
+        return asyncio.run(coro)
+    return asyncio.run_coroutine_threadsafe(coro, loop).result()

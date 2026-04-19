@@ -100,44 +100,13 @@ async def infer_food_context(
     )
 
 
-def process_food_event(db: Session, event: models.FoodEvent) -> dict:
-    """Score a new food event end-to-end and return a summary payload.
-
-    Steps:
-    1. K2 Think scores the food.
-    2. Persist FoodScore.
-    3. Recompute rolling user score.
-    4. Recompute insurance credit + mock 835.
-    5. Publish to Redis for WebSocket fan-out (done by caller).
-    """
+def _build_summary(
+    event: models.FoodEvent,
+    fs: models.FoodScore,
+    rolling,
+    credit: models.InsuranceCredit,
+) -> dict:
     user = event.user
-    profile = user.profile_json or {}
-
-    existing = db.query(models.FoodScore).filter(models.FoodScore.food_event_id == event.id).first()
-    if existing:
-        fs = existing
-    else:
-        result = gemini_mod.score_food(
-            item_name=event.item_name,
-            sku=event.sku,
-            quantity=event.quantity,
-            profile=profile,
-            evidence=_build_scoring_evidence(event),
-        )
-        fs = models.FoodScore(
-            food_event_id=event.id,
-            gemini_risk_score=result.metabolic_risk_score,
-            glycemic_impact=result.glycemic_impact,
-            reasoning=result.reasoning,
-            model_version=result.model_version,
-        )
-        db.add(fs)
-        db.commit()
-        db.refresh(fs)
-
-    rolling = rules.recompute_user_score(db, user)
-    credit = pricing.recompute_credit(db, user, rolling)
-
     return {
         "event_id": event.id,
         "food_score": {
@@ -159,12 +128,121 @@ def process_food_event(db: Session, event: models.FoodEvent) -> dict:
     }
 
 
+def _persist_score_and_aggregates(
+    db: Session,
+    event: models.FoodEvent,
+    score_result: gemini_mod.FoodScoreResult,
+) -> dict:
+    """Persist FoodScore + UserScore + InsuranceCredit in a single transaction."""
+    user = event.user
+    fs = models.FoodScore(
+        food_event_id=event.id,
+        gemini_risk_score=score_result.metabolic_risk_score,
+        glycemic_impact=score_result.glycemic_impact,
+        reasoning=score_result.reasoning,
+        model_version=score_result.model_version,
+    )
+    db.add(fs)
+    db.flush()
+    rolling = rules.recompute_user_score(db, user)
+    credit = pricing.recompute_credit(db, user, rolling)
+    db.commit()
+    db.refresh(fs)
+    db.refresh(credit)
+    return _build_summary(event, fs, rolling, credit)
+
+
+async def process_food_event_async(db: Session, event: models.FoodEvent) -> dict:
+    """Async hot path. Scores via single LLM round-trip, then commits once."""
+    user = event.user
+    profile = user.profile_json or {}
+
+    existing = (
+        db.query(models.FoodScore)
+        .filter(models.FoodScore.food_event_id == event.id)
+        .first()
+    )
+    if existing is not None:
+        rolling = rules.recompute_user_score(db, user)
+        credit = pricing.recompute_credit(db, user, rolling)
+        db.commit()
+        db.refresh(credit)
+        return _build_summary(event, existing, rolling, credit)
+
+    score_result = await gemini_mod.score_food_async(
+        item_name=event.item_name,
+        sku=event.sku,
+        quantity=event.quantity,
+        profile=profile,
+        evidence=_build_scoring_evidence(event),
+    )
+    return await asyncio.to_thread(
+        _persist_score_and_aggregates, db, event, score_result
+    )
+
+
+def process_food_event(db: Session, event: models.FoodEvent) -> dict:
+    """Sync wrapper for callers that already run in a worker thread."""
+    user = event.user
+    profile = user.profile_json or {}
+
+    existing = (
+        db.query(models.FoodScore)
+        .filter(models.FoodScore.food_event_id == event.id)
+        .first()
+    )
+    if existing is not None:
+        rolling = rules.recompute_user_score(db, user)
+        credit = pricing.recompute_credit(db, user, rolling)
+        db.commit()
+        db.refresh(credit)
+        return _build_summary(event, existing, rolling, credit)
+
+    score_result = gemini_mod.score_food(
+        item_name=event.item_name,
+        sku=event.sku,
+        quantity=event.quantity,
+        profile=profile,
+        evidence=_build_scoring_evidence(event),
+    )
+    return _persist_score_and_aggregates(db, event, score_result)
+
+
 def publish_score_update(redis_client, user_id: int, payload: dict) -> None:
     """Publish a Redis message so the Socket.IO server can fan out to clients."""
     try:
         redis_client.publish(f"user:{user_id}:score", json.dumps(payload, default=str))
     except Exception as e:
         log.exception("Redis publish failed: %s", e)
+
+
+def _mark_event_failed(
+    db: Session,
+    event: models.FoodEvent,
+    user_id: int,
+    reason: str,
+) -> None:
+    """Persist scoring failure on the event and publish a status to the client."""
+    from app.redis_client import get_redis
+
+    raw = dict(event.raw_json or {})
+    raw["scoring_status"] = "failed"
+    raw["scoring_failure_reason"] = reason
+    event.raw_json = raw
+    db.commit()
+    redis_client = get_redis()
+    if redis_client is None:
+        return
+    publish_score_update(
+        redis_client,
+        user_id,
+        {
+            "event_id": event.id,
+            "scoring_status": "failed",
+            "reason": reason,
+            "ts": datetime.now(timezone.utc).isoformat(),
+        },
+    )
 
 
 async def process_image_event_in_background(
@@ -184,7 +262,7 @@ async def process_image_event_in_background(
     from app.db.session import SessionLocal
     from app.redis_client import get_redis
 
-    db: Session = SessionLocal()
+    db: Session = SessionLocal()  # background task owns its own session
     try:
         event = db.get(models.FoodEvent, event_id)
         if event is None:
@@ -277,24 +355,9 @@ async def process_image_event_in_background(
             raw["vision_is_food"] = json_is_food
             raw["vision_item_name"] = image_result.item_name
 
-        # If the JSON pass is sure this is not food, mark failed and stop early.
         if image_result is not None and not json_is_food and json_confidence >= 0.7:
-            raw["scoring_status"] = "failed"
-            raw["scoring_failure_reason"] = "image not recognized as food"
             event.raw_json = raw
-            db.commit()
-            redis_client = get_redis()
-            if redis_client is not None:
-                publish_score_update(
-                    redis_client,
-                    user_id,
-                    {
-                        "event_id": event.id,
-                        "scoring_status": "failed",
-                        "reason": "image not recognized as food",
-                        "ts": datetime.now(timezone.utc).isoformat(),
-                    },
-                )
+            _mark_event_failed(db, event, user_id, "image not recognized as food")
             return
 
         raw["scoring_status"] = "scoring"
@@ -304,13 +367,14 @@ async def process_image_event_in_background(
         db.refresh(event)
 
         try:
-            summary = await asyncio.to_thread(process_food_event, db, event)
+            summary = await process_food_event_async(db, event)
+        except gemini_mod.NotFoodError as exc:
+            log.warning("Background scoring rejected non-food event %s: %s", event_id, exc)
+            _mark_event_failed(db, event, user_id, str(exc))
+            return
         except Exception:
             log.exception("Background scoring pipeline failed for event %s", event_id)
-            raw = dict(event.raw_json or {})
-            raw["scoring_status"] = "failed"
-            event.raw_json = raw
-            db.commit()
+            _mark_event_failed(db, event, user_id, "scoring pipeline error")
             return
 
         raw = dict(event.raw_json or {})

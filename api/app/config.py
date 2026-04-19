@@ -11,10 +11,14 @@ class Settings(BaseSettings):
     K2THINK_API_KEY: str = ""
     K2THINK_MODEL: str = "MBZUAI-IFM/K2-Think-v2"
     K2THINK_API_URL: str = "https://api.k2think.ai/v1/chat/completions"
+    K2THINK_USE_AGENT: bool = False
+    K2THINK_TIMEOUT_SECONDS: float = 12.0
+    K2THINK_MAX_RETRIES: int = 1
+    SCORE_CACHE_SIZE: int = 4096
     OLLAMA_API_URL: str = "http://localhost:11434/api/chat"
     OLLAMA_VISION_MODEL: str = "gemma4:e4b"
     OLLAMA_VISION_TIMEOUT_SECONDS: float = 8.0
-    OLLAMA_VISION_MAX_RETRIES: int = 3
+    OLLAMA_VISION_MAX_RETRIES: int = 1
     VISION_CONFIDENCE_THRESHOLD: float = 0.5
 
     # Vision backend selector: "ollama" or "lmstudio".

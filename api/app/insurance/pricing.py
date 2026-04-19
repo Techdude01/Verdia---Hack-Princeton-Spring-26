@@ -25,14 +25,24 @@ def risk_multiplier(rolling_score: float) -> float:
     return round(mult, 4)
 
 
-def recompute_credit(db: Session, user: models.User, rolling: RollingScoreResult) -> models.InsuranceCredit:
+def recompute_credit(
+    db: Session,
+    user: models.User,
+    rolling: RollingScoreResult,
+    *,
+    commit: bool = False,
+) -> models.InsuranceCredit:
+    """Compute and persist an insurance credit row.
+
+    Flushes by default; pass `commit=True` to persist immediately. The pipeline
+    batches all of a request's writes into a single commit.
+    """
     mult = risk_multiplier(rolling.rolling_score)
     adjusted = int(round(user.baseline_premium_cents * mult))
     credit = user.baseline_premium_cents - adjusted  # positive = savings
 
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     period_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    # naive end-of-month
     if period_start.month == 12:
         period_end = period_start.replace(year=period_start.year + 1, month=1) - timedelta(seconds=1)
     else:
@@ -57,6 +67,9 @@ def recompute_credit(db: Session, user: models.User, rolling: RollingScoreResult
         edi835_json=edi_json,
     )
     db.add(record)
-    db.commit()
-    db.refresh(record)
+    if commit:
+        db.commit()
+        db.refresh(record)
+    else:
+        db.flush()
     return record

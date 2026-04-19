@@ -185,7 +185,7 @@ def trends(
 
 
 @router.post("/food")
-def add_food(
+async def add_food(
     body: ManualFoodEvent,
     user: models.User = Depends(require_role("patient")),
     db: Session = Depends(get_db),
@@ -205,7 +205,7 @@ def add_food(
     db.refresh(event)
 
     try:
-        summary = pipeline.process_food_event(db, event)
+        summary = await pipeline.process_food_event_async(db, event)
     except NotFoodError as exc:
         db.delete(event)
         db.commit()
@@ -320,9 +320,14 @@ async def knot_sync(
         raise HTTPException(status_code=502, detail=f"Knot sync failed: {e}")
 
     r = get_redis()
-    summaries = []
+    summaries: list[dict[str, Any]] = []
     for event in result["events"]:
-        summary = pipeline.process_food_event(db, event)
+        try:
+            summary = await pipeline.process_food_event_async(db, event)
+        except NotFoodError as exc:
+            log_msg = f"Skipping non-food Knot item '{event.item_name}': {exc}"
+            summaries.append({"event_id": event.id, "skipped": True, "reason": log_msg})
+            continue
         summaries.append(summary)
         if r is not None:
             pipeline.publish_score_update(r, user.id, summary)

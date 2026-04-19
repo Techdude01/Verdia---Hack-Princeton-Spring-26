@@ -30,7 +30,17 @@ type DashboardState = {
   trends: PatientTrendResponse;
 };
 
+type ScoreUpdatePayload = {
+  event_id?: number;
+  rolling?: { score: number; risk_band: string };
+  premium?: { baseline_cents: number; adjusted_cents: number; credit_cents: number };
+  food_score?: { score: number; glycemic_impact: string; reasoning: string; model: string };
+  scoring_status?: string;
+  ts?: string;
+};
+
 const FILTERS = ["All", "High Impact", "Low Impact", "Recent"] as const;
+const TREND_REFETCH_INTERVAL_MS = 1500;
 
 export default function PatientDashboard() {
   const { request } = useApi();
@@ -39,9 +49,9 @@ export default function PatientDashboard() {
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("All");
   const [visibleCount, setVisibleCount] = useState(6);
-  const [loadingMore, setLoadingMore] = useState(false);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
+  const trendRefetchAtRef = useRef(0);
   const loadDashboard = useCallback(async () => {
     try {
       const [dashboard, trends] = await Promise.all([
@@ -51,6 +61,7 @@ export default function PatientDashboard() {
       const nextState = { dashboard, trends };
       setState(nextState);
       setError(null);
+      trendRefetchAtRef.current = Date.now();
       return nextState;
     } catch (nextError: unknown) {
       setError(nextError instanceof Error ? nextError.message : "Failed to load dashboard");
@@ -62,16 +73,66 @@ export default function PatientDashboard() {
     void loadDashboard();
   }, [loadDashboard]);
 
-  const handleLiveRefresh = useCallback(async () => {
-    const nextState = await loadDashboard();
-    emitLivePulse();
-    if (!nextState) return;
-    pushToast({
-      title: "Score update",
-      description: `Rolling score refreshed to ${nextState.dashboard.rolling.score.toFixed(0)}.`,
-      tone: cnRiskFromBand(nextState.dashboard.rolling.risk_band),
-    });
-  }, [loadDashboard, pushToast]);
+  const refetchTrendsIfStale = useCallback(async () => {
+    const now = Date.now();
+    if (now - trendRefetchAtRef.current < TREND_REFETCH_INTERVAL_MS) return;
+    trendRefetchAtRef.current = now;
+    try {
+      const trends = await request<PatientTrendResponse>("/patient/trends?days=30");
+      setState((current) => (current ? { ...current, trends } : current));
+    } catch {
+      /* trends are best-effort; keep prior state */
+    }
+  }, [request]);
+
+  const handleLiveScoreUpdate = useCallback(
+    (payload: ScoreUpdatePayload) => {
+      emitLivePulse();
+      setState((current) => {
+        if (!current) return current;
+        const dashboard = { ...current.dashboard };
+        if (payload.rolling) {
+          dashboard.rolling = {
+            ...dashboard.rolling,
+            score: payload.rolling.score,
+            risk_band: payload.rolling.risk_band,
+            computed_at: payload.ts ?? dashboard.rolling.computed_at,
+          };
+        }
+        if (payload.premium) {
+          dashboard.premium = {
+            baseline_cents: payload.premium.baseline_cents,
+            adjusted_cents: payload.premium.adjusted_cents,
+            credit_cents: payload.premium.credit_cents,
+          };
+        }
+        if (payload.event_id != null && payload.food_score) {
+          dashboard.events = dashboard.events.map((event) =>
+            event.id === payload.event_id
+              ? {
+                  ...event,
+                  score: payload.food_score?.score ?? event.score,
+                  glycemic_impact: payload.food_score?.glycemic_impact ?? event.glycemic_impact,
+                  reasoning: payload.food_score?.reasoning ?? event.reasoning,
+                  model: payload.food_score?.model ?? event.model,
+                  scoring_status: "scored",
+                }
+              : event,
+          );
+        }
+        return { ...current, dashboard };
+      });
+      if (payload.rolling) {
+        pushToast({
+          title: "Score update",
+          description: `Rolling score now ${payload.rolling.score.toFixed(0)}.`,
+          tone: cnRiskFromBand(payload.rolling.risk_band),
+        });
+      }
+      void refetchTrendsIfStale();
+    },
+    [pushToast, refetchTrendsIfStale],
+  );
 
   const { socket, status } = useSocket(
     state ? { user_id: state.dashboard.user.id, role: "patient" } : null,
@@ -83,14 +144,14 @@ export default function PatientDashboard() {
 
   useEffect(() => {
     if (!socket) return;
-    const onScoreUpdate = () => {
-      void handleLiveRefresh();
+    const onScoreUpdate = (payload: ScoreUpdatePayload) => {
+      handleLiveScoreUpdate(payload ?? {});
     };
     socket.on("score_update", onScoreUpdate);
     return () => {
       socket.off("score_update", onScoreUpdate);
     };
-  }, [handleLiveRefresh, socket]);
+  }, [handleLiveScoreUpdate, socket]);
 
   const scoreSeries = useMemo(() => toChartSeries(state?.trends.scores ?? []), [state]);
   const trendDelta = useMemo(() => {
@@ -116,16 +177,12 @@ export default function PatientDashboard() {
     if (!sentinelRef.current) return;
     const target = sentinelRef.current;
     const observer = new IntersectionObserver((entries) => {
-      if (!entries[0]?.isIntersecting || loadingMore) return;
-      setLoadingMore(true);
-      window.setTimeout(() => {
-        setVisibleCount((current) => current + 4);
-        setLoadingMore(false);
-      }, 420);
+      if (!entries[0]?.isIntersecting) return;
+      setVisibleCount((current) => current + 4);
     });
     observer.observe(target);
     return () => observer.disconnect();
-  }, [loadingMore]);
+  }, []);
 
   const visibleEvents = filteredEvents.slice(0, visibleCount);
 
@@ -274,7 +331,6 @@ export default function PatientDashboard() {
               {visibleEvents.map((event) => (
                 <EventCard key={event.id} event={event} />
               ))}
-              {loadingMore ? <TimelineSkeleton /> : null}
               <div ref={sentinelRef} className="timeline-sentinel" />
             </section>
           </>
@@ -314,12 +370,3 @@ function PatientDashboardSkeleton() {
   );
 }
 
-function TimelineSkeleton() {
-  return (
-    <div className="event-feed">
-      {Array.from({ length: 2 }, (_, index) => (
-        <div key={index} className="skeleton-card" style={{ height: "9rem" }} />
-      ))}
-    </div>
-  );
-}

@@ -231,5 +231,3 @@ def run_agent(input_text: str, *, max_iterations: int = 5) -> AgentRunResult:
     return AgentRunResult(final_answer=final_answer, scratchpad=scratchpad, steps=steps)
 
 
-def runAgent(input_text: str, *, max_iterations: int = 5) -> AgentRunResult:
-    return run_agent(input_text, max_iterations=max_iterations)
