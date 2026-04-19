@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, File, Form, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
@@ -13,12 +13,12 @@ from app.auth.clerk import get_current_user, require_role
 from app.db import models
 from app.db.session import get_db
 from app.ingestion import knot_client, webhooks
-from app.config import get_settings
 from app.scoring import gemini, pipeline
 from app.redis_client import get_redis
 
 router = APIRouter(prefix="/patient", tags=["patient"])
-settings = get_settings()
+
+_PLACEHOLDER_ITEM_NAME = "Scoring photo…"
 
 
 class ManualFoodEvent(BaseModel):
@@ -111,6 +111,10 @@ def dashboard(
     event_payload = []
     for e in recent_events:
         score = e.score
+        raw = e.raw_json if isinstance(e.raw_json, dict) else {}
+        scoring_status = raw.get("scoring_status")
+        if scoring_status is None:
+            scoring_status = "scored" if score else "pending"
         event_payload.append({
             "id": e.id,
             "item_name": e.item_name,
@@ -122,6 +126,7 @@ def dashboard(
             "glycemic_impact": score.glycemic_impact if score else None,
             "reasoning": score.reasoning if score else None,
             "model": score.model_version if score else None,
+            "scoring_status": scoring_status,
         })
 
     return {
@@ -205,17 +210,23 @@ def add_food(
     return summary
 
 
-@router.post("/food/image")
+@router.post("/food/image", status_code=202)
 async def add_food_image(
+    background_tasks: BackgroundTasks,
     image: UploadFile = File(...),
     quantity_override: float | None = Form(None),
     item_name_override: str | None = Form(None),
-    confirmed: bool = Form(False),
     item_hint: str | None = Form(None),
     merchant: str | None = Form(None),
     user: models.User = Depends(require_role("patient")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    """Persist the upload and queue scoring asynchronously.
+
+    Returns 202 with the new event_id immediately. Vision extraction and K2
+    Think scoring run as a FastAPI BackgroundTask; the score arrives at the
+    client via the Socket.IO `score_update` channel instead of this response.
+    """
     if not image.content_type or not image.content_type.startswith("image/"):
         raise HTTPException(status_code=422, detail="image must be an image/* file")
     image_bytes = await image.read()
@@ -223,66 +234,28 @@ async def add_food_image(
         raise HTTPException(status_code=422, detail="uploaded image is empty")
     if len(image_bytes) > 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="uploaded image must be <= 10MB")
+    if quantity_override is not None and quantity_override <= 0:
+        raise HTTPException(status_code=422, detail="quantity_override must be > 0 when provided")
 
     try:
         normalized_bytes, normalized_mime = gemini.normalize_image_for_vision(image_bytes)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
-    inferred = await pipeline.infer_food_from_image(
-        image_bytes=normalized_bytes,
-        mime_type=normalized_mime,
-        profile=user.profile_json or {},
-        item_hint=item_hint,
-    )
-    if not inferred.is_food:
-        return {
-            "ok": False,
-            "requires_confirmation": True,
-            "reason": "no-food-detected",
-            "suggested": {
-                "item_name": inferred.item_name,
-                "quantity": inferred.quantity,
-                "serving_unit": inferred.serving_unit,
-                "notes": inferred.notes,
-                "confidence": inferred.confidence,
-                "is_food": inferred.is_food,
-                "items": [item.__dict__ for item in inferred.items],
-            },
-        }
-
-    if inferred.confidence < settings.VISION_CONFIDENCE_THRESHOLD and not confirmed:
-        return {
-            "ok": False,
-            "requires_confirmation": True,
-            "reason": "low-confidence",
-            "threshold": settings.VISION_CONFIDENCE_THRESHOLD,
-            "suggested": {
-                "item_name": inferred.item_name,
-                "quantity": inferred.quantity,
-                "serving_unit": inferred.serving_unit,
-                "notes": inferred.notes,
-                "confidence": inferred.confidence,
-                "is_food": inferred.is_food,
-                "items": [item.__dict__ for item in inferred.items],
-            },
-        }
-
-    resolved_item_name = (item_name_override or inferred.item_name).strip()
-    if not resolved_item_name:
-        raise HTTPException(status_code=422, detail="resolved item_name cannot be empty")
-    if quantity_override is not None and quantity_override <= 0:
-        raise HTTPException(status_code=422, detail="quantity_override must be > 0 when provided")
-    resolved_quantity = quantity_override if quantity_override is not None else inferred.quantity
-    if resolved_quantity <= 0:
-        resolved_quantity = 1.0
+    explicit_item_hint = (item_hint or "").strip() or None
+    resolved_quantity = quantity_override if quantity_override is not None else 1.0
+    placeholder_name = (
+        (item_name_override or "").strip()
+        or explicit_item_hint
+        or _PLACEHOLDER_ITEM_NAME
+    )[:255]
 
     event = models.FoodEvent(
         user_id=user.id,
         source="image",
         sku=None,
         merchant=merchant,
-        item_name=resolved_item_name,
+        item_name=placeholder_name,
         quantity=resolved_quantity,
         occurred_at=datetime.utcnow(),
         raw_json={
@@ -292,28 +265,33 @@ async def add_food_image(
             "normalized_mime_type": normalized_mime,
             "bytes": len(image_bytes),
             "item_hint": item_hint,
-            "confirmed": confirmed,
             "item_name_override": item_name_override,
             "quantity_override": quantity_override,
-            "vision_model": inferred.model_version,
-            "vision_quantity": inferred.quantity,
-            "vision_confidence": inferred.confidence,
-            "vision_is_food": inferred.is_food,
-            "vision_items": [item.__dict__ for item in inferred.items],
-            "vision_serving_unit": inferred.serving_unit,
-            "vision_reasoning": inferred.reasoning,
-            "vision_notes": inferred.notes,
+            "scoring_status": "pending",
         },
     )
     db.add(event)
     db.commit()
     db.refresh(event)
 
-    summary = pipeline.process_food_event(db, event)
-    r = get_redis()
-    if r is not None:
-        pipeline.publish_score_update(r, user.id, summary)
-    return summary
+    background_tasks.add_task(
+        pipeline.process_image_event_in_background,
+        event_id=event.id,
+        user_id=user.id,
+        normalized_bytes=normalized_bytes,
+        normalized_mime=normalized_mime,
+        explicit_item_hint=explicit_item_hint,
+        item_name_override=item_name_override,
+    )
+
+    return {
+        "event_id": event.id,
+        "status": "scoring",
+        "item_name": placeholder_name,
+        "quantity": resolved_quantity,
+        "scoring_status": "pending",
+        "ts": datetime.utcnow().isoformat(),
+    }
 
 
 @router.post("/knot/session")

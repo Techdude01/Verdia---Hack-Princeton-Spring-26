@@ -1,4 +1,5 @@
 """Compatibility wrapper for the shared K2 Think agentic scoring flow."""
+
 from __future__ import annotations
 
 import asyncio
@@ -46,6 +47,8 @@ class FoodImageResult:
     items: list[FoodImageItemResult]
     serving_unit: str | None
     notes: str | None
+    ingredients: list[str]
+    ocr_text: str | None
 
 
 class _VisionItemSchema(BaseModel):
@@ -67,6 +70,8 @@ class _VisionPayloadSchema(BaseModel):
     items: list[_VisionItemSchema] = Field(min_length=1)
     serving_unit: str | None = None
     notes: str | None = None
+    ingredients: list[str] = Field(default_factory=list)
+    ocr_text: str | None = None
 
 
 def _heuristic_score(item_name: str) -> FoodScoreResult:
@@ -145,11 +150,17 @@ def _heuristic_score(item_name: str) -> FoodScoreResult:
     )
 
 
-def _prompt(item_name: str, sku: Optional[str], quantity: float, profile: dict[str, Any]) -> str:
+def _prompt(
+    item_name: str,
+    sku: Optional[str],
+    quantity: float,
+    profile: dict[str, Any],
+    evidence: Optional[dict[str, Any]] = None,
+) -> str:
     age = profile.get("age", 45)
     a1c = profile.get("baseline_A1C", 5.9)
     conditions = ", ".join(profile.get("conditions", []) or ["none"])
-    return (
+    prompt = (
         "You are a clinical nutrition assistant scoring purchased foods for metabolic risk.\n"
         "Use the tavily_search tool when the product is branded, ambiguous, or needs external facts.\n"
         "Return the final answer as strict JSON only with keys: metabolic_risk_score, glycemic_impact, reasoning.\n"
@@ -158,10 +169,18 @@ def _prompt(item_name: str, sku: Optional[str], quantity: float, profile: dict[s
         "- glycemic_impact must be one of: low, medium, high.\n"
         "- reasoning must be one sentence grounded in glycemic load, refined carbohydrates, added sugar, fiber, and portion size.\n"
         "- Be specific to the food and user context.\n"
+        "- If image evidence is present and the provided food name is generic or uncertain, infer the most likely food from evidence before scoring.\n"
+        "- Treat OCR as noisy unless clearly plausible for the pictured item.\n"
         "- Do not use placeholders like 'This food is ...' or end with ellipses.\n"
         f"User context: age={age}, baseline_A1C={a1c}, existing_conditions={conditions}\n"
         f"Food: {item_name} (SKU {sku or 'n/a'}), quantity={quantity}"
     )
+    if evidence:
+        prompt += (
+            "\nAdditional evidence from image/OCR (use when relevant and trustworthy):\n"
+            f"{json.dumps(evidence, ensure_ascii=False)}"
+        )
+    return prompt
 
 
 def _extract_first_json_object(text: str) -> dict[str, Any]:
@@ -210,15 +229,69 @@ def _reasoning_is_incomplete(reasoning: str) -> bool:
     )
 
 
+_GENERIC_VISION_LABELS = {
+    "food",
+    "meal",
+    "drink",
+    "beverage",
+    "water",
+    "coffee",
+    "tea",
+    "juice",
+    "soda",
+    "energy drink",
+}
+
+
+def _tokenize_text(value: str) -> set[str]:
+    cleaned = "".join(ch if ch.isalnum() else " " for ch in value.lower())
+    return {part for part in cleaned.split() if len(part) > 2}
+
+
+def _has_hint_match(item_name: str, hint: str) -> bool:
+    item_tokens = _tokenize_text(item_name)
+    hint_tokens = _tokenize_text(hint)
+    if not item_tokens or not hint_tokens:
+        return False
+    if item_tokens & hint_tokens:
+        return True
+    item_joined = " ".join(sorted(item_tokens))
+    hint_joined = " ".join(sorted(hint_tokens))
+    return item_joined in hint_joined or hint_joined in item_joined
+
+
+def compute_effective_vision_confidence(
+    result: FoodImageResult,
+    item_hint: str | None = None,
+) -> tuple[float, list[str]]:
+    effective = float(result.confidence)
+    reasons: list[str] = []
+    primary = result.item_name.strip().lower()
+    hint = (item_hint or "").strip()
+
+    if primary in _GENERIC_VISION_LABELS:
+        effective = min(effective, 0.42)
+        reasons.append("generic-label")
+    if not result.ocr_text:
+        effective = min(effective, 0.7)
+        reasons.append("missing-ocr-text")
+    if hint and not _has_hint_match(result.item_name, hint):
+        effective = min(effective, 0.35)
+        reasons.append("hint-mismatch")
+
+    effective = max(0.0, min(1.0, effective))
+    return effective, reasons
+
+
 def normalize_image_for_vision(image_bytes: bytes) -> tuple[bytes, str]:
     try:
         with Image.open(BytesIO(image_bytes)) as image:
             normalized = ImageOps.exif_transpose(image)
             if normalized.mode != "RGB":
                 normalized = normalized.convert("RGB")
-            normalized.thumbnail((1024, 1024))
+            normalized.thumbnail((1920, 1920))
             out = BytesIO()
-            normalized.save(out, format="JPEG", quality=85, optimize=True)
+            normalized.save(out, format="JPEG", quality=95, optimize=True)
     except UnidentifiedImageError as exc:
         raise ValueError("Unsupported image format") from exc
     return out.getvalue(), "image/jpeg"
@@ -233,6 +306,7 @@ def _parse_image_response(text: str) -> FoodImageResult:
 
     first = payload.items[0]
     notes = payload.notes.strip() if payload.notes else None
+    ocr_text = payload.ocr_text.strip() if payload.ocr_text else None
     reasoning = notes or "Vision parser returned no additional notes."
     return FoodImageResult(
         item_name=first.name[:255],
@@ -251,6 +325,8 @@ def _parse_image_response(text: str) -> FoodImageResult:
         ],
         serving_unit=payload.serving_unit,
         notes=notes,
+        ingredients=[part.strip() for part in payload.ingredients if part.strip()],
+        ocr_text=ocr_text,
     )
 
 
@@ -263,9 +339,15 @@ def _fallback_image_result(item_hint: str | None, reason: str) -> FoodImageResul
         model_version="heuristic-v1",
         is_food=True,
         confidence=0.0,
-        items=[FoodImageItemResult(name=fallback_name, quantity=1.0, serving_unit="serving")],
+        items=[
+            FoodImageItemResult(
+                name=fallback_name, quantity=1.0, serving_unit="serving"
+            )
+        ],
         serving_unit="serving",
         notes=reason,
+        ingredients=[],
+        ocr_text=None,
     )
 
 
@@ -275,13 +357,43 @@ async def _ollama_vision_chat(prompt: str, image_bytes: bytes) -> str:
         "model": settings.OLLAMA_VISION_MODEL,
         "stream": False,
         "format": "json",
+        "options": {
+            "temperature": 0.2,
+            "top_p": 0.9,
+        },
         "messages": [
             {
                 "role": "system",
                 "content": (
-                    "You are a nutrition image parser.\n"
-                    "Return strict JSON with keys: is_food, confidence, items, serving_unit, notes.\n"
-                    "items must be an array of objects with keys: name, quantity, serving_unit."
+                    "You parse food/drink photos into JSON for a clinical nutrition app.\n"
+                    "\n"
+                    "PROCEDURE (follow in order):\n"
+                    "1. OCR first. Read every visible word, logo, and number on packaging, cans, bottles, "
+                    "menus, or labels exactly as printed. Treat the printed brand name as the source of truth "
+                    "for packaged products.\n"
+                    "2. Visual analysis second. Only after OCR, examine shape, color, texture, and plating.\n"
+                    "3. Naming. Use the OCR brand + flavor verbatim for packaged items "
+                    "(e.g. 'Celsius Sparkling Orange', not 'orange juice'). For prepared dishes, use the "
+                    "specific dish name from the most plausible cuisine, not a Western lookalike.\n"
+                    "\n"
+                    "STRICT RULES:\n"
+                    "- Never invent, complete, or guess OCR text. Only report characters that are clearly legible. "
+                    "If a brand is partially visible, report only the readable fragment in ocr_text.\n"
+                    "- Never substitute a more familiar product or dish for what is actually shown. "
+                    "Do NOT map Celsius -> orange juice / Sprite, dal/daal -> Greek curry, biryani -> fried rice, "
+                    "congee -> oatmeal, miso soup -> chicken broth, etc.\n"
+                    "- For canned or bottled drinks: if you cannot read a brand, name it generically by visible "
+                    "attributes (e.g. 'unidentified energy drink, orange-colored can') and lower confidence "
+                    "to <= 0.4. Do NOT default to common sodas or juices.\n"
+                    "- For South Asian, East Asian, Middle Eastern, African, or Latin American dishes, prefer "
+                    "the authentic name (dal, daal, dosa, pho, congee, injera, tagine, ceviche) over a Western "
+                    "approximation.\n"
+                    "- If the image shows a plated/cooked dish, do not output a packaged-beverage label.\n"
+                    "- If no clear text is visible, set ocr_text to null and cap confidence at 0.6.\n"
+                    "- If you are uncertain between two items, pick the more visually-supported one and lower "
+                    "confidence accordingly; never blend them.\n"
+                    "\n"
+                    "Return strict JSON with keys: is_food, confidence, items, serving_unit, notes, ingredients, ocr_text."
                 ),
             },
             {
@@ -309,8 +421,96 @@ async def _ollama_vision_chat(prompt: str, image_bytes: bytes) -> str:
                 if attempt == max_retries - 1:
                     raise
                 backoff = 0.35 * (2**attempt)
-                log.warning("Retrying Ollama vision call after error (%s/%s): %s", attempt + 1, max_retries, exc)
+                log.warning(
+                    "Retrying Ollama vision call after error (%s/%s): %s",
+                    attempt + 1,
+                    max_retries,
+                    exc,
+                )
                 await asyncio.sleep(backoff)
+    raise RuntimeError("Unreachable vision retry state")
+
+
+async def scan_food_image_context(
+    image_bytes: bytes,
+    mime_type: str,
+    profile: Optional[dict[str, Any]] = None,
+    item_hint: Optional[str] = None,
+) -> dict[str, str | None]:
+    profile = profile or {}
+    hint = (item_hint or "").strip()
+    age = profile.get("age", 45)
+    a1c = profile.get("baseline_A1C", 5.9)
+    conditions = ", ".join(profile.get("conditions", []) or ["none"])
+
+    encoded_image = base64.b64encode(image_bytes).decode("ascii")
+    prompt = (
+        "Describe only what is visibly present in this food/drink image.\n"
+        "Return plain text with sections:\n"
+        "Observed item(s): ...\n"
+        "Visual details: ...\n"
+        "Possible ingredients: ...\n"
+        "Visible text: ...\n"
+        "Uncertainty: ...\n"
+        "Procedure: read every visible word/logo (OCR) FIRST, then describe visuals.\n"
+        "Rules:\n"
+        "- Do not output JSON.\n"
+        "- Do not invent OCR or branded product names; never autocomplete partially readable text.\n"
+        "- For cans/bottles/packaged drinks, transcribe the brand and flavor verbatim before naming the item.\n"
+        "- If label text is partial, list only the exact readable characters/words and mark uncertainty.\n"
+        "- Do not substitute a more familiar product for what is shown:\n"
+        "    * a Celsius can is NOT orange juice or Sprite, even if orange-colored.\n"
+        "    * dal/daal is NOT Greek curry or generic 'lentil soup'.\n"
+        "    * biryani is NOT fried rice; pho is NOT ramen; congee is NOT oatmeal.\n"
+        "- For ethnic dishes (South Asian, East Asian, Middle Eastern, African, Latin American), prefer the authentic dish name.\n"
+        "- If no text is clearly readable, write 'Visible text: none' and increase Uncertainty.\n"
+        "- Keep it concise and factual.\n"
+        f"- image_mime_type: {mime_type}\n"
+        f"- user_context: age={age}, baseline_A1C={a1c}, existing_conditions={conditions}\n"
+    )
+    if hint:
+        prompt += f"- optional_user_hint: {hint}\n"
+
+    payload = {
+        "model": settings.OLLAMA_VISION_MODEL,
+        "stream": False,
+        "options": {"temperature": 0.0, "top_p": 0.9},
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "You are a visual evidence extractor for food images.\n"
+                    "Always perform OCR before naming an item; brand text on packaging is the source of truth.\n"
+                    "Provide short factual context only from visible evidence.\n"
+                    "Never fabricate, autocomplete, or guess OCR text. Report only legible characters.\n"
+                    "Never replace what is shown with a more familiar product or dish (no 'Celsius -> orange juice', no 'dal -> Greek curry').\n"
+                    "For packaged beverages, prefer visible brand text over generic drink guesses; if unreadable, say so and stay generic.\n"
+                    "For ethnic prepared dishes, prefer authentic dish names over Western approximations."
+                ),
+            },
+            {"role": "user", "content": prompt, "images": [encoded_image]},
+        ],
+    }
+
+    timeout_s = max(1.0, float(settings.OLLAMA_VISION_TIMEOUT_SECONDS))
+    max_retries = max(1, int(settings.OLLAMA_VISION_MAX_RETRIES))
+    timeout = httpx.Timeout(timeout_s, connect=min(3.0, timeout_s))
+
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        for attempt in range(max_retries):
+            try:
+                response = await client.post(settings.OLLAMA_API_URL, json=payload)
+                response.raise_for_status()
+                data = response.json()
+                content = str((data.get("message") or {}).get("content", "")).strip()
+                if not content:
+                    raise ValueError("Empty response content from Ollama vision model")
+                return {"context": content, "model_version": settings.OLLAMA_VISION_MODEL}
+            except (httpx.HTTPError, ValueError) as exc:
+                if attempt == max_retries - 1:
+                    raise
+                await asyncio.sleep(0.35 * (2**attempt))
+
     raise RuntimeError("Unreachable vision retry state")
 
 
@@ -333,12 +533,28 @@ async def scan_food_image(
         '  "confidence": number (0.0 to 1.0),\n'
         '  "items": [{"name": string, "quantity": number, "serving_unit": string|null}],\n'
         '  "serving_unit": string|null,\n'
-        '  "notes": string|null\n'
+        '  "notes": string|null,\n'
+        '  "ingredients": [string],\n'
+        '  "ocr_text": string|null\n'
         "}\n"
+        "WORKFLOW:\n"
+        "1. Read every visible word/logo on packaging or menu (OCR) before guessing.\n"
+        "2. Use the printed brand and flavor verbatim for packaged products.\n"
+        "3. For prepared meals, name the specific dish from the most plausible cuisine of origin.\n"
         "Rules:\n"
-        "- confidence reflects visual certainty.\n"
-        "- if uncertain, keep confidence low and use conservative names.\n"
-        "- item name should be concise and specific.\n"
+        "- confidence reflects certainty from OCR + visual evidence.\n"
+        "- never invent, autocomplete, or hallucinate OCR; report only characters that are unambiguously legible.\n"
+        "- never replace the actual product/dish with a more familiar one. Counter-examples to AVOID:\n"
+        "    * Celsius can -> 'orange juice' or 'Sprite'  (correct: 'Celsius Sparkling <flavor>')\n"
+        "    * dal / daal -> 'Greek curry' or 'lentil soup'  (correct: 'dal' or 'daal')\n"
+        "    * biryani -> 'fried rice'; congee -> 'oatmeal'; pho -> 'ramen'; tagine -> 'stew'.\n"
+        "- if a brand or flavor is only partially readable, name it as 'partial: <readable fragment>' and lower confidence.\n"
+        "- if no text is clearly readable on a packaged item, describe it generically (e.g. 'unidentified orange energy drink can'), set ocr_text to null, cap confidence at 0.5, and do NOT default to common sodas/juices.\n"
+        "- when the photo shows a plated/cooked dish, prefer the authentic dish name over any packaged-beverage label.\n"
+        "- prefer authentic names for South Asian, East Asian, Middle Eastern, African, and Latin American dishes (dal, dosa, pho, congee, injera, tagine, ceviche, mole) over Western approximations.\n"
+        "- include ingredient clues in ingredients when label/menu text provides them.\n"
+        "- keep notes short; include OCR text snippets only when useful.\n"
+        "- item name should be concise and specific (brand + flavor for packaged, dish name + key qualifier for meals).\n"
         "- quantity must be in servings and > 0.\n"
         f"- image_mime_type: {mime_type}\n"
         f"- user_context: age={age}, baseline_A1C={a1c}, existing_conditions={conditions}\n"
@@ -370,14 +586,23 @@ def score_food(
     sku: Optional[str] = None,
     quantity: float = 1.0,
     profile: Optional[dict] = None,
+    evidence: Optional[dict[str, Any]] = None,
 ) -> FoodScoreResult:
     profile = profile or {}
 
     if not settings.K2THINK_API_KEY:
-        log.warning("K2THINK_API_KEY not set; using heuristic scorer for '%s'", item_name)
+        log.warning(
+            "K2THINK_API_KEY not set; using heuristic scorer for '%s'", item_name
+        )
         return _heuristic_score(item_name)
 
-    base_prompt = _prompt(item_name=item_name, sku=sku, quantity=quantity, profile=profile)
+    base_prompt = _prompt(
+        item_name=item_name,
+        sku=sku,
+        quantity=quantity,
+        profile=profile,
+        evidence=evidence,
+    )
 
     try:
         for retry in (False, True):
@@ -392,10 +617,16 @@ def score_food(
                 agent_result = run_agent(prompt, max_iterations=5)
                 if not agent_result.final_answer:
                     raise ValueError("Empty final answer from K2 Think agent")
-                return _validated_score_result(_parse_score_response(agent_result.final_answer))
+                return _validated_score_result(
+                    _parse_score_response(agent_result.final_answer)
+                )
             except Exception as exc:
                 if not retry:
-                    log.warning("Retrying K2 Think scoring after invalid response for '%s': %s", item_name, exc)
+                    log.warning(
+                        "Retrying K2 Think scoring after invalid response for '%s': %s",
+                        item_name,
+                        exc,
+                    )
                     continue
                 raise
     except Exception as exc:

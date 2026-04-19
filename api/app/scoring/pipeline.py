@@ -1,8 +1,10 @@
 """Orchestrates: food event -> K2 Think score -> rolling score -> premium credit -> realtime push."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import re
 from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
@@ -14,6 +16,61 @@ from app.insurance import pricing
 
 log = logging.getLogger(__name__)
 
+_GENERIC_NAME_TOKENS = {
+    "",
+    "food",
+    "meal",
+    "drink",
+    "beverage",
+    "unknown",
+    "scoring photo…",
+    "scoring photo",
+    "meal from uploaded photo",
+}
+
+
+def _is_generic_name(value: str | None) -> bool:
+    if not value:
+        return True
+    return value.strip().lower() in _GENERIC_NAME_TOKENS
+
+
+def infer_item_name_from_context(context: str | None) -> str | None:
+    """Pull the first 'Observed item(s):' value out of the vision context blob."""
+    if not context:
+        return None
+    candidate = ""
+    for line in context.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.lower().startswith("observed item"):
+            candidate = stripped.split(":", 1)[1].strip() if ":" in stripped else ""
+            break
+    if not candidate:
+        return None
+    cleaned = re.sub(r"^[\-\*\d\.\)\s]+", "", candidate).strip()
+    primary = re.split(r"\s*(?:,|;|\||/)\s*", cleaned, maxsplit=1)[0].strip(" .:-")
+    return primary[:255] if primary else None
+
+
+def _build_scoring_evidence(event: models.FoodEvent) -> dict | None:
+    raw = event.raw_json or {}
+    if not isinstance(raw, dict):
+        return None
+    evidence = {
+        "item_hint": raw.get("item_hint"),
+        "vision_context": raw.get("vision_context"),
+        "vision_items": raw.get("vision_items"),
+        "vision_notes": raw.get("vision_notes"),
+        "vision_ocr_text": raw.get("vision_ocr_text"),
+        "vision_ingredients": raw.get("vision_ingredients"),
+        "vision_serving_unit": raw.get("vision_serving_unit"),
+        "vision_confidence": raw.get("vision_confidence"),
+    }
+    cleaned = {k: v for k, v in evidence.items() if v not in (None, "", [], {})}
+    return cleaned or None
+
 
 async def infer_food_from_image(
     image_bytes: bytes,
@@ -22,6 +79,20 @@ async def infer_food_from_image(
     item_hint: str | None = None,
 ) -> gemini_mod.FoodImageResult:
     return await gemini_mod.scan_food_image(
+        image_bytes=image_bytes,
+        mime_type=mime_type,
+        profile=profile,
+        item_hint=item_hint,
+    )
+
+
+async def infer_food_context(
+    image_bytes: bytes,
+    mime_type: str,
+    profile: dict,
+    item_hint: str | None = None,
+) -> dict[str, str | None]:
+    return await gemini_mod.scan_food_image_context(
         image_bytes=image_bytes,
         mime_type=mime_type,
         profile=profile,
@@ -51,6 +122,7 @@ def process_food_event(db: Session, event: models.FoodEvent) -> dict:
             sku=event.sku,
             quantity=event.quantity,
             profile=profile,
+            evidence=_build_scoring_evidence(event),
         )
         fs = models.FoodScore(
             food_event_id=event.id,
@@ -93,3 +165,161 @@ def publish_score_update(redis_client, user_id: int, payload: dict) -> None:
         redis_client.publish(f"user:{user_id}:score", json.dumps(payload, default=str))
     except Exception as e:
         log.exception("Redis publish failed: %s", e)
+
+
+async def process_image_event_in_background(
+    event_id: int,
+    user_id: int,
+    normalized_bytes: bytes,
+    normalized_mime: str,
+    explicit_item_hint: str | None,
+    item_name_override: str | None,
+) -> None:
+    """Run vision context + scoring after the HTTP response has already been sent.
+
+    Lets `/patient/food/image` return immediately so reverse proxies / ngrok do
+    not time out on slow Ollama calls. The score arrives on the client via the
+    existing Socket.IO `score_update` channel.
+    """
+    from app.db.session import SessionLocal
+    from app.redis_client import get_redis
+
+    db: Session = SessionLocal()
+    try:
+        event = db.get(models.FoodEvent, event_id)
+        if event is None:
+            log.warning("Background scoring: event %s not found", event_id)
+            return
+
+        profile = (event.user.profile_json or {}) if event.user else {}
+
+        # Run both vision passes concurrently. The JSON path gives us a structured
+        # name, OCR text, ingredients, and confidence (which the K2 scorer treats
+        # as evidence). The free-text context fills in observed details + uncertainty.
+        json_task = asyncio.create_task(
+            gemini_mod.scan_food_image(
+                image_bytes=normalized_bytes,
+                mime_type=normalized_mime,
+                profile=profile,
+                item_hint=explicit_item_hint,
+            )
+        )
+        context_task = asyncio.create_task(
+            gemini_mod.scan_food_image_context(
+                image_bytes=normalized_bytes,
+                mime_type=normalized_mime,
+                profile=profile,
+                item_hint=explicit_item_hint,
+            )
+        )
+        json_outcome, context_outcome = await asyncio.gather(
+            json_task, context_task, return_exceptions=True
+        )
+        if isinstance(json_outcome, BaseException):
+            log.exception(
+                "Background vision (JSON) failed for event %s: %s", event_id, json_outcome
+            )
+            image_result = None
+        else:
+            image_result = json_outcome
+        if isinstance(context_outcome, BaseException):
+            log.exception(
+                "Background vision (context) failed for event %s: %s", event_id, context_outcome
+            )
+            context_result: dict[str, str | None] = {"context": None, "model_version": None}
+        else:
+            context_result = context_outcome
+
+        contextual_item_name = infer_item_name_from_context(context_result.get("context"))
+
+        json_item_name: str | None = None
+        json_is_food = True
+        json_confidence = 0.0
+        json_model = None
+        if image_result is not None:
+            json_model = image_result.model_version
+            json_confidence = float(getattr(image_result, "confidence", 0.0) or 0.0)
+            json_is_food = bool(getattr(image_result, "is_food", True))
+            # Skip the heuristic fallback name and any generic placeholder.
+            if (
+                json_model
+                and json_model != "heuristic-v1"
+                and not _is_generic_name(image_result.item_name)
+            ):
+                json_item_name = image_result.item_name
+
+        resolved_item_name = (
+            (item_name_override or "").strip()
+            or (json_item_name or "").strip()
+            or (explicit_item_hint or "").strip()
+            or (contextual_item_name or "").strip()
+            or "Meal from uploaded photo"
+        )[:255]
+
+        raw = dict(event.raw_json or {})
+        raw["vision_model"] = json_model or context_result.get("model_version")
+        raw["vision_context"] = context_result.get("context")
+        raw["vision_context_item_name"] = contextual_item_name
+        if image_result is not None:
+            raw["vision_items"] = [
+                {
+                    "name": item.name,
+                    "quantity": item.quantity,
+                    "serving_unit": item.serving_unit,
+                }
+                for item in image_result.items
+            ]
+            raw["vision_notes"] = image_result.notes
+            raw["vision_ocr_text"] = image_result.ocr_text
+            raw["vision_ingredients"] = image_result.ingredients
+            raw["vision_serving_unit"] = image_result.serving_unit
+            raw["vision_confidence"] = json_confidence
+            raw["vision_is_food"] = json_is_food
+            raw["vision_item_name"] = image_result.item_name
+
+        # If the JSON pass is sure this is not food, mark failed and stop early.
+        if image_result is not None and not json_is_food and json_confidence >= 0.7:
+            raw["scoring_status"] = "failed"
+            raw["scoring_failure_reason"] = "image not recognized as food"
+            event.raw_json = raw
+            db.commit()
+            redis_client = get_redis()
+            if redis_client is not None:
+                publish_score_update(
+                    redis_client,
+                    user_id,
+                    {
+                        "event_id": event.id,
+                        "scoring_status": "failed",
+                        "reason": "image not recognized as food",
+                        "ts": datetime.now(timezone.utc).isoformat(),
+                    },
+                )
+            return
+
+        raw["scoring_status"] = "scoring"
+        event.item_name = resolved_item_name
+        event.raw_json = raw
+        db.commit()
+        db.refresh(event)
+
+        try:
+            summary = await asyncio.to_thread(process_food_event, db, event)
+        except Exception:
+            log.exception("Background scoring pipeline failed for event %s", event_id)
+            raw = dict(event.raw_json or {})
+            raw["scoring_status"] = "failed"
+            event.raw_json = raw
+            db.commit()
+            return
+
+        raw = dict(event.raw_json or {})
+        raw["scoring_status"] = "scored"
+        event.raw_json = raw
+        db.commit()
+
+        redis_client = get_redis()
+        if redis_client is not None:
+            publish_score_update(redis_client, user_id, summary)
+    finally:
+        db.close()

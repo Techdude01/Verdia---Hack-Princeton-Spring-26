@@ -76,6 +76,19 @@ def test_score_food_uses_agent_final_answer(monkeypatch):
     assert result.model_version == "test-model"
 
 
+def test_prompt_includes_vision_evidence():
+    prompt = gemini._prompt(
+        item_name="CELSIUS Sparkling Orange",
+        sku=None,
+        quantity=1.0,
+        profile={"baseline_A1C": 6.2},
+        evidence={"vision_ocr_text": "CELSIUS", "vision_ingredients": ["sucralose", "green tea extract"]},
+    )
+    assert "Additional evidence from image/OCR" in prompt
+    assert "vision_ocr_text" in prompt
+    assert "CELSIUS" in prompt
+
+
 def test_score_food_falls_back_when_k2_errors(monkeypatch):
     monkeypatch.setattr(gemini.settings, "K2THINK_API_KEY", "test-key")
     monkeypatch.setattr(gemini, "run_agent", lambda prompt, max_iterations=5: (_ for _ in ()).throw(RuntimeError("boom")))
@@ -84,6 +97,44 @@ def test_score_food_falls_back_when_k2_errors(monkeypatch):
 
     assert result.model_version == "heuristic-v1"
     assert result.glycemic_impact == "high"
+
+
+def test_effective_confidence_penalizes_generic_labels():
+    result = gemini.FoodImageResult(
+        item_name="Coffee",
+        quantity=1.0,
+        reasoning="Black coffee",
+        model_version="gemma4:e4b",
+        is_food=True,
+        confidence=0.95,
+        items=[gemini.FoodImageItemResult(name="Coffee", quantity=1.0, serving_unit="cup")],
+        serving_unit="cup",
+        notes="Black coffee",
+        ingredients=[],
+        ocr_text="Coffee",
+    )
+    effective, reasons = gemini.compute_effective_vision_confidence(result)
+    assert effective <= 0.42
+    assert "generic-label" in reasons
+
+
+def test_effective_confidence_penalizes_hint_mismatch():
+    result = gemini.FoodImageResult(
+        item_name="Coffee",
+        quantity=1.0,
+        reasoning="Black coffee",
+        model_version="gemma4:e4b",
+        is_food=True,
+        confidence=0.95,
+        items=[gemini.FoodImageItemResult(name="Coffee", quantity=1.0, serving_unit="cup")],
+        serving_unit="cup",
+        notes="Black coffee",
+        ingredients=[],
+        ocr_text="Coffee",
+    )
+    effective, reasons = gemini.compute_effective_vision_confidence(result, item_hint="pineapple")
+    assert effective <= 0.35
+    assert "hint-mismatch" in reasons
 
 
 def test_score_food_retries_after_placeholder_reasoning(monkeypatch):
@@ -131,7 +182,7 @@ async def test_scan_food_image_uses_multimodal_response(monkeypatch):
     assert result.item_name == "Avocado toast"
     assert result.quantity == 1.5
     assert result.confidence == 0.85
-    assert result.model_version == "gemma3:test"
+    assert result.model_version == "gemma4:e4b"
 
 
 @pytest.mark.asyncio

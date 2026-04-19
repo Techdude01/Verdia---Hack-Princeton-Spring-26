@@ -57,7 +57,7 @@ Required/important env vars:
 | `OLLAMA_VISION_MODEL` | No | Local vision model (recommended: `gemma3:4b`) |
 | `OLLAMA_VISION_TIMEOUT_SECONDS` | No | Per-attempt timeout budget for local vision calls (default `8`) |
 | `OLLAMA_VISION_MAX_RETRIES` | No | Retry count with backoff for local vision calls (default `3`) |
-| `VISION_CONFIDENCE_THRESHOLD` | No | Below this, image flow requires user confirmation before scoring (default `0.65`) |
+| `VISION_CONFIDENCE_THRESHOLD` | No | Below this, image flow requires user confirmation before scoring (default `0.50`) |
 | `TAVILY_API_KEY` | No | Improves branded/ambiguous product lookup |
 | `REDIS_URL` | No | Enables realtime pub/sub fanout |
 | `KNOT_CLIENT_ID` / `KNOT_SECRET` | No | Knot sandbox integration |

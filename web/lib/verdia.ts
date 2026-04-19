@@ -18,6 +18,8 @@ export type PatientTrendResponse = {
   premiums: { t: string; adjusted_cents: number }[];
 };
 
+export type ScoringStatus = "pending" | "scoring" | "scored" | "failed";
+
 export type FoodEvent = {
   id: number;
   item_name: string;
@@ -29,6 +31,7 @@ export type FoodEvent = {
   glycemic_impact?: string | null;
   reasoning?: string | null;
   model?: string | null;
+  scoring_status?: ScoringStatus | null;
 };
 
 export type CohortResponse = {
@@ -139,20 +142,72 @@ export function buildMemberTrend(member: InsurerMember) {
   }));
 }
 
-export function buildContributionFactors(events: FoodEvent[]) {
-  const highest = events.slice(0, 3);
-  const defaults = [
-    { label: "Late-night fast food", weight: 42, icon: "🍟" },
-    { label: "Sugar load variance", weight: 31, icon: "🧃" },
-    { label: "Recovery meals", weight: 27, icon: "🥗" },
-  ];
+/**
+ * Mirror of api/app/scoring/rules.py constants. Keep in sync.
+ * weight(event) = exp(-hoursAgo / DECAY_HOURS) over a 7-day window.
+ */
+const ROLLING_WINDOW_DAYS = 7;
+const DECAY_HOURS = 72;
 
-  if (!highest.length) return defaults;
+export type ContributionFactor = {
+  label: string;
+  weight: number;
+  icon: string;
+  share: number;
+  score: number;
+  occurredAt: string;
+};
 
-  return highest.map((event, index) => ({
+function pickIcon(score: number, glycemicImpact?: string | null): string {
+  if (glycemicImpact === "high" || score >= 68) return "⚠";
+  if (glycemicImpact === "low" || score < 38) return "✓";
+  return "◌";
+}
+
+/**
+ * Real per-event contribution to the rolling metabolic score.
+ *
+ * The rolling score is `Σ(w_i × s_i) / Σ w_i` where `w_i = exp(-hoursAgo_i / 72)`
+ * and `s_i ∈ [0, 100]`. Each event's share of the rolling score (relative to
+ * the 50-point neutral baseline so low-score events show as negative pulls)
+ * is therefore proportional to `w_i × (s_i − 50)`.
+ *
+ * Returns the top contributors by absolute share, normalized to percent
+ * weights that sum to 100. Empty when no scored events exist in the window.
+ */
+export function buildContributionFactors(
+  events: FoodEvent[],
+  options: { now?: Date; limit?: number } = {},
+): ContributionFactor[] {
+  const limit = options.limit ?? 3;
+  const now = options.now ?? new Date();
+  const windowStart = now.getTime() - ROLLING_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+  const scored = events.filter(
+    (event): event is FoodEvent & { score: number } =>
+      typeof event.score === "number" &&
+      Number.isFinite(event.score) &&
+      new Date(event.occurred_at).getTime() >= windowStart,
+  );
+  if (scored.length === 0) return [];
+  const ranked = scored
+    .map((event) => {
+      const occurredAt = new Date(event.occurred_at).getTime();
+      const hoursAgo = Math.max(0, (now.getTime() - occurredAt) / (60 * 60 * 1000));
+      const decayWeight = Math.exp(-hoursAgo / DECAY_HOURS);
+      const pull = decayWeight * (event.score - 50);
+      return { event, pull };
+    })
+    .sort((a, b) => Math.abs(b.pull) - Math.abs(a.pull))
+    .slice(0, limit);
+  const total = ranked.reduce((sum, item) => sum + Math.abs(item.pull), 0);
+  if (total === 0) return [];
+  return ranked.map(({ event, pull }) => ({
     label: event.item_name,
-    weight: Math.max(16, 42 - index * 9),
-    icon: event.glycemic_impact === "high" ? "⚠" : event.glycemic_impact === "low" ? "✓" : "◌",
+    weight: Math.round((Math.abs(pull) / total) * 100),
+    share: pull / total,
+    score: event.score,
+    occurredAt: event.occurred_at,
+    icon: pickIcon(event.score, event.glycemic_impact),
   }));
 }
 

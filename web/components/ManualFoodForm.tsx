@@ -47,22 +47,14 @@ export function ManualFoodForm({ onAddedAction }: { onAddedAction: () => void })
         formData.append("quantity_override", String(qty));
       }
       if (item.trim()) formData.append("item_hint", item.trim());
-      const response = await request<any>("/patient/food/image", {
-        method: "POST",
-        body: formData,
-      });
-      if (response?.requires_confirmation) {
-        const suggested = response?.suggested || {};
-        if (typeof suggested.item_name === "string" && suggested.item_name.trim()) {
-          setItem(suggested.item_name.trim());
-        }
-        if (typeof suggested.quantity === "number" && Number.isFinite(suggested.quantity)) {
-          setQty(Math.max(0.25, suggested.quantity));
-          setQtyEdited(false);
-        }
-        setErr("Low confidence image detection. Review/edit item + quantity, then tap Add purchase.");
-        return;
-      }
+      // Returns 202 immediately; the score arrives via the Socket.IO score_update channel.
+      await request<{ event_id: number; status: string; scoring_status: string }>(
+        "/patient/food/image",
+        {
+          method: "POST",
+          body: formData,
+        },
+      );
       onAddedAction();
     } catch (e: any) {
       setErr(e.message || "Image upload failed");
@@ -141,7 +133,7 @@ export function ManualFoodForm({ onAddedAction }: { onAddedAction: () => void })
           />
         </label>
         <div className="text-xs text-[var(--color-ink-muted)]">
-          Quantity updates totals. Low-confidence photo detections require your confirmation before scoring.
+          Photo context is sent to the scorer. Add an item hint for better accuracy.
         </div>
       </div>
       {err && <div className="mt-2 text-sm text-red-400">{err}</div>}

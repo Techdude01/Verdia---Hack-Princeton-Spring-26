@@ -16,23 +16,41 @@ export function ScoreExplainCard({ events }: { events: FoodEvent[] }) {
       <div>
         <div className="card-label">Why did my score change?</div>
         <div className="card-copy">
-          These factors contributed most to the current metabolic risk position.
+          Top contributors to your 7-day rolling score, weighted by recency
+          (~3-day half-life) and how far each item pulled away from the 50-point
+          neutral baseline.
         </div>
       </div>
-      <div className="event-feed">
-        {factors.map((factor) => (
-          <div key={factor.label} className="factor-row">
-            <span>{factor.icon}</span>
-            <div>
-              <div className="font-medium text-ink">{factor.label}</div>
-              <div className="factor-bar">
-                <span style={{ width: `${factor.weight}%` }} />
+      {factors.length === 0 ? (
+        <div className="card-copy mt-3 italic text-[var(--color-ink-muted)]">
+          No scored food events in the last 7 days yet. Log a purchase or upload
+          a photo to see what is moving your score.
+        </div>
+      ) : (
+        <div className="event-feed">
+          {factors.map((factor, index) => {
+            const pushesUp = factor.share > 0;
+            return (
+              <div key={`${factor.label}-${index}`} className="factor-row">
+                <span>{factor.icon}</span>
+                <div>
+                  <div className="font-medium text-ink">{factor.label}</div>
+                  <div className="card-label">
+                    {pushesUp ? "Raised" : "Lowered"} risk · score {factor.score}
+                  </div>
+                  <div className="factor-bar" data-direction={pushesUp ? "up" : "down"}>
+                    <span style={{ width: `${factor.weight}%` }} />
+                  </div>
+                </div>
+                <span className="card-label">
+                  {pushesUp ? "+" : "−"}
+                  {factor.weight}%
+                </span>
               </div>
-            </div>
-            <span className="card-label">{factor.weight}%</span>
-          </div>
-        ))}
-      </div>
+            );
+          })}
+        </div>
+      )}
     </motion.div>
   );
 }
