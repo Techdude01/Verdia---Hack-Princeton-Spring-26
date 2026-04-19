@@ -13,10 +13,12 @@ from app.auth.clerk import get_current_user, require_role
 from app.db import models
 from app.db.session import get_db
 from app.ingestion import knot_client, webhooks
-from app.scoring import pipeline
+from app.config import get_settings
+from app.scoring import gemini, pipeline
 from app.redis_client import get_redis
 
 router = APIRouter(prefix="/patient", tags=["patient"])
+settings = get_settings()
 
 
 class ManualFoodEvent(BaseModel):
@@ -206,7 +208,9 @@ def add_food(
 @router.post("/food/image")
 async def add_food_image(
     image: UploadFile = File(...),
-    quantity: float = Form(1.0),
+    quantity_override: float | None = Form(None),
+    item_name_override: str | None = Form(None),
+    confirmed: bool = Form(False),
     item_hint: str | None = Form(None),
     merchant: str | None = Form(None),
     user: models.User = Depends(require_role("patient")),
@@ -220,13 +224,56 @@ async def add_food_image(
     if len(image_bytes) > 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="uploaded image must be <= 10MB")
 
-    inferred = pipeline.infer_food_from_image(
-        image_bytes=image_bytes,
-        mime_type=image.content_type,
+    try:
+        normalized_bytes, normalized_mime = gemini.normalize_image_for_vision(image_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    inferred = await pipeline.infer_food_from_image(
+        image_bytes=normalized_bytes,
+        mime_type=normalized_mime,
         profile=user.profile_json or {},
         item_hint=item_hint,
     )
-    resolved_quantity = quantity if quantity > 0 else inferred.quantity
+    if not inferred.is_food:
+        return {
+            "ok": False,
+            "requires_confirmation": True,
+            "reason": "no-food-detected",
+            "suggested": {
+                "item_name": inferred.item_name,
+                "quantity": inferred.quantity,
+                "serving_unit": inferred.serving_unit,
+                "notes": inferred.notes,
+                "confidence": inferred.confidence,
+                "is_food": inferred.is_food,
+                "items": [item.__dict__ for item in inferred.items],
+            },
+        }
+
+    if inferred.confidence < settings.VISION_CONFIDENCE_THRESHOLD and not confirmed:
+        return {
+            "ok": False,
+            "requires_confirmation": True,
+            "reason": "low-confidence",
+            "threshold": settings.VISION_CONFIDENCE_THRESHOLD,
+            "suggested": {
+                "item_name": inferred.item_name,
+                "quantity": inferred.quantity,
+                "serving_unit": inferred.serving_unit,
+                "notes": inferred.notes,
+                "confidence": inferred.confidence,
+                "is_food": inferred.is_food,
+                "items": [item.__dict__ for item in inferred.items],
+            },
+        }
+
+    resolved_item_name = (item_name_override or inferred.item_name).strip()
+    if not resolved_item_name:
+        raise HTTPException(status_code=422, detail="resolved item_name cannot be empty")
+    if quantity_override is not None and quantity_override <= 0:
+        raise HTTPException(status_code=422, detail="quantity_override must be > 0 when provided")
+    resolved_quantity = quantity_override if quantity_override is not None else inferred.quantity
     if resolved_quantity <= 0:
         resolved_quantity = 1.0
 
@@ -235,18 +282,27 @@ async def add_food_image(
         source="image",
         sku=None,
         merchant=merchant,
-        item_name=inferred.item_name,
+        item_name=resolved_item_name,
         quantity=resolved_quantity,
         occurred_at=datetime.utcnow(),
         raw_json={
             "image_upload": True,
             "filename": image.filename,
             "mime_type": image.content_type,
+            "normalized_mime_type": normalized_mime,
             "bytes": len(image_bytes),
             "item_hint": item_hint,
+            "confirmed": confirmed,
+            "item_name_override": item_name_override,
+            "quantity_override": quantity_override,
             "vision_model": inferred.model_version,
             "vision_quantity": inferred.quantity,
+            "vision_confidence": inferred.confidence,
+            "vision_is_food": inferred.is_food,
+            "vision_items": [item.__dict__ for item in inferred.items],
+            "vision_serving_unit": inferred.serving_unit,
             "vision_reasoning": inferred.reasoning,
+            "vision_notes": inferred.notes,
         },
     )
     db.add(event)

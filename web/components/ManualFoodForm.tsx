@@ -10,6 +10,7 @@ export function ManualFoodForm({ onAddedAction }: { onAddedAction: () => void })
   const { request } = useApi();
   const [item, setItem] = useState("");
   const [qty, setQty] = useState(1);
+  const [qtyEdited, setQtyEdited] = useState(false);
   const [loading, setLoading] = useState(false);
   const [imageLoading, setImageLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -26,6 +27,7 @@ export function ManualFoodForm({ onAddedAction }: { onAddedAction: () => void })
       });
       setItem("");
       setQty(1);
+      setQtyEdited(false);
       onAddedAction();
     } catch (e: any) {
       setErr(e.message || "Failed");
@@ -41,12 +43,26 @@ export function ManualFoodForm({ onAddedAction }: { onAddedAction: () => void })
     try {
       const formData = new FormData();
       formData.append("image", file);
-      formData.append("quantity", String(qty));
+      if (qtyEdited) {
+        formData.append("quantity_override", String(qty));
+      }
       if (item.trim()) formData.append("item_hint", item.trim());
-      await request("/patient/food/image", {
+      const response = await request<any>("/patient/food/image", {
         method: "POST",
         body: formData,
       });
+      if (response?.requires_confirmation) {
+        const suggested = response?.suggested || {};
+        if (typeof suggested.item_name === "string" && suggested.item_name.trim()) {
+          setItem(suggested.item_name.trim());
+        }
+        if (typeof suggested.quantity === "number" && Number.isFinite(suggested.quantity)) {
+          setQty(Math.max(0.25, suggested.quantity));
+          setQtyEdited(false);
+        }
+        setErr("Low confidence image detection. Review/edit item + quantity, then tap Add purchase.");
+        return;
+      }
       onAddedAction();
     } catch (e: any) {
       setErr(e.message || "Image upload failed");
@@ -90,11 +106,15 @@ export function ManualFoodForm({ onAddedAction }: { onAddedAction: () => void })
         />
         <input
           type="number"
-          min={1}
-          step={1}
+          min={0.25}
+          step={0.25}
           className="w-full rounded-2xl border border-[var(--color-border)] bg-white/80 px-4 py-3 text-[var(--color-ink)] transition-colors focus:border-[var(--accent-primary)] focus:outline-none"
           value={qty}
-          onChange={(e) => setQty(parseInt(e.target.value || "1", 10))}
+          onChange={(e) => {
+            const parsed = parseFloat(e.target.value || "1");
+            setQty(Number.isFinite(parsed) ? parsed : 1);
+            setQtyEdited(true);
+          }}
         />
         <button
           disabled={loading || imageLoading || !item.trim()}
@@ -121,7 +141,7 @@ export function ManualFoodForm({ onAddedAction }: { onAddedAction: () => void })
           />
         </label>
         <div className="text-xs text-[var(--color-ink-muted)]">
-          Quantity updates totals. Photo uses Gemma vision, then runs the same scoring pipeline.
+          Quantity updates totals. Low-confidence photo detections require your confirmation before scoring.
         </div>
       </div>
       {err && <div className="mt-2 text-sm text-red-400">{err}</div>}

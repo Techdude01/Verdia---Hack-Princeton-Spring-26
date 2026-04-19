@@ -55,6 +55,9 @@ Required/important env vars:
 | `K2THINK_API_KEY` | No | If empty, heuristic scorer is used |
 | `OLLAMA_API_URL` | No | Local Ollama chat endpoint for vision parsing (`http://localhost:11434/api/chat`, Docker-to-host often `http://host.docker.internal:11434/api/chat`) |
 | `OLLAMA_VISION_MODEL` | No | Local vision model (recommended: `gemma3:4b`) |
+| `OLLAMA_VISION_TIMEOUT_SECONDS` | No | Per-attempt timeout budget for local vision calls (default `8`) |
+| `OLLAMA_VISION_MAX_RETRIES` | No | Retry count with backoff for local vision calls (default `3`) |
+| `VISION_CONFIDENCE_THRESHOLD` | No | Below this, image flow requires user confirmation before scoring (default `0.65`) |
 | `TAVILY_API_KEY` | No | Improves branded/ambiguous product lookup |
 | `REDIS_URL` | No | Enables realtime pub/sub fanout |
 | `KNOT_CLIENT_ID` / `KNOT_SECRET` | No | Knot sandbox integration |
@@ -70,7 +73,7 @@ Use the 3000 URL in your phone browser. Set `NEXT_PUBLIC_API_URL` and `NEXT_PUBL
 Core routes:
 - `GET /health` — API health check
 - `POST /patient/food` — create food event and trigger scoring pipeline
-- `POST /patient/food/image` — upload/take photo, extract food with local Ollama vision, then trigger same scoring pipeline
+- `POST /patient/food/image` — upload/take photo, extract schema `{is_food, confidence, items[], serving_unit, notes}` with local Ollama vision; low-confidence detections return `requires_confirmation` before scoring
 - `POST /patient/knot/session` — create Knot session (stub if creds missing)
 - `GET /insurer/cohort` — cohort metrics
 - `GET /insurer/claims` — claims/remittance history

@@ -1,13 +1,17 @@
 """Compatibility wrapper for the shared K2 Think agentic scoring flow."""
 from __future__ import annotations
 
+import asyncio
+import base64
 import json
 import logging
-import base64
 from dataclasses import dataclass
+from io import BytesIO
 from typing import Any, Optional
 
 import httpx
+from PIL import Image, ImageOps, UnidentifiedImageError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from app.config import get_settings
 from app.lib.llm import run_agent
@@ -25,11 +29,44 @@ class FoodScoreResult:
 
 
 @dataclass
+class FoodImageItemResult:
+    name: str
+    quantity: float
+    serving_unit: str | None
+
+
+@dataclass
 class FoodImageResult:
     item_name: str
     quantity: float
     reasoning: str
     model_version: str
+    is_food: bool
+    confidence: float
+    items: list[FoodImageItemResult]
+    serving_unit: str | None
+    notes: str | None
+
+
+class _VisionItemSchema(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    quantity: float = 1.0
+    serving_unit: str | None = None
+
+    @field_validator("quantity")
+    @classmethod
+    def _quantity_must_be_positive(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError("quantity must be > 0")
+        return value
+
+
+class _VisionPayloadSchema(BaseModel):
+    is_food: bool
+    confidence: float = Field(ge=0.0, le=1.0)
+    items: list[_VisionItemSchema] = Field(min_length=1)
+    serving_unit: str | None = None
+    notes: str | None = None
 
 
 def _heuristic_score(item_name: str) -> FoodScoreResult:
@@ -173,33 +210,66 @@ def _reasoning_is_incomplete(reasoning: str) -> bool:
     )
 
 
+def normalize_image_for_vision(image_bytes: bytes) -> tuple[bytes, str]:
+    try:
+        with Image.open(BytesIO(image_bytes)) as image:
+            normalized = ImageOps.exif_transpose(image)
+            if normalized.mode != "RGB":
+                normalized = normalized.convert("RGB")
+            normalized.thumbnail((1024, 1024))
+            out = BytesIO()
+            normalized.save(out, format="JPEG", quality=85, optimize=True)
+    except UnidentifiedImageError as exc:
+        raise ValueError("Unsupported image format") from exc
+    return out.getvalue(), "image/jpeg"
+
+
 def _parse_image_response(text: str) -> FoodImageResult:
-    data = _extract_first_json_object(text.strip())
-    item_name = str(data.get("item_name", "")).strip()
-    if not item_name:
-        raise ValueError("Image scan response missing item_name")
-    quantity = float(data.get("quantity", 1.0))
-    if quantity <= 0:
-        quantity = 1.0
-    reasoning = str(data.get("reasoning", "")).strip() or "Scanned from uploaded image."
+    raw = _extract_first_json_object(text.strip())
+    try:
+        payload = _VisionPayloadSchema.model_validate(raw)
+    except ValidationError as exc:
+        raise ValueError(f"Invalid vision response shape: {exc}") from exc
+
+    first = payload.items[0]
+    notes = payload.notes.strip() if payload.notes else None
+    reasoning = notes or "Vision parser returned no additional notes."
     return FoodImageResult(
-        item_name=item_name[:255],
-        quantity=quantity,
+        item_name=first.name[:255],
+        quantity=first.quantity,
         reasoning=reasoning,
         model_version=settings.OLLAMA_VISION_MODEL,
+        is_food=payload.is_food,
+        confidence=payload.confidence,
+        items=[
+            FoodImageItemResult(
+                name=item.name[:255],
+                quantity=item.quantity,
+                serving_unit=item.serving_unit,
+            )
+            for item in payload.items
+        ],
+        serving_unit=payload.serving_unit,
+        notes=notes,
     )
 
 
 def _fallback_image_result(item_hint: str | None, reason: str) -> FoodImageResult:
+    fallback_name = (item_hint or "").strip() or "Meal from uploaded photo"
     return FoodImageResult(
-        item_name=(item_hint or "").strip() or "Meal from uploaded photo",
+        item_name=fallback_name,
         quantity=1.0,
         reasoning=reason,
         model_version="heuristic-v1",
+        is_food=True,
+        confidence=0.0,
+        items=[FoodImageItemResult(name=fallback_name, quantity=1.0, serving_unit="serving")],
+        serving_unit="serving",
+        notes=reason,
     )
 
 
-def _ollama_vision_chat(prompt: str, image_bytes: bytes) -> str:
+async def _ollama_vision_chat(prompt: str, image_bytes: bytes) -> str:
     encoded_image = base64.b64encode(image_bytes).decode("ascii")
     payload = {
         "model": settings.OLLAMA_VISION_MODEL,
@@ -209,8 +279,9 @@ def _ollama_vision_chat(prompt: str, image_bytes: bytes) -> str:
             {
                 "role": "system",
                 "content": (
-                    "You are a nutrition image parser. "
-                    "Return strict JSON with keys: item_name, quantity, reasoning."
+                    "You are a nutrition image parser.\n"
+                    "Return strict JSON with keys: is_food, confidence, items, serving_unit, notes.\n"
+                    "items must be an array of objects with keys: name, quantity, serving_unit."
                 ),
             },
             {
@@ -220,16 +291,30 @@ def _ollama_vision_chat(prompt: str, image_bytes: bytes) -> str:
             },
         ],
     }
-    response = httpx.post(settings.OLLAMA_API_URL, json=payload, timeout=60.0)
-    response.raise_for_status()
-    data = response.json()
-    content = str((data.get("message") or {}).get("content", "")).strip()
-    if not content:
-        raise ValueError("Empty response content from Ollama vision model")
-    return content
+    timeout_s = max(1.0, float(settings.OLLAMA_VISION_TIMEOUT_SECONDS))
+    max_retries = max(1, int(settings.OLLAMA_VISION_MAX_RETRIES))
+    timeout = httpx.Timeout(timeout_s, connect=min(3.0, timeout_s))
+
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        for attempt in range(max_retries):
+            try:
+                response = await client.post(settings.OLLAMA_API_URL, json=payload)
+                response.raise_for_status()
+                data = response.json()
+                content = str((data.get("message") or {}).get("content", "")).strip()
+                if not content:
+                    raise ValueError("Empty response content from Ollama vision model")
+                return content
+            except (httpx.HTTPError, ValueError) as exc:
+                if attempt == max_retries - 1:
+                    raise
+                backoff = 0.35 * (2**attempt)
+                log.warning("Retrying Ollama vision call after error (%s/%s): %s", attempt + 1, max_retries, exc)
+                await asyncio.sleep(backoff)
+    raise RuntimeError("Unreachable vision retry state")
 
 
-def scan_food_image(
+async def scan_food_image(
     image_bytes: bytes,
     mime_type: str,
     profile: Optional[dict[str, Any]] = None,
@@ -241,12 +326,20 @@ def scan_food_image(
     a1c = profile.get("baseline_A1C", 5.9)
     conditions = ", ".join(profile.get("conditions", []) or ["none"])
     prompt = (
-        "Identify the primary food or drink in this image and estimate quantity.\n"
-        "Return strict JSON only with keys: item_name, quantity, reasoning.\n"
+        "Identify whether the image contains food or drink and extract meal details.\n"
+        "Return strict JSON only with this shape:\n"
+        "{\n"
+        '  "is_food": boolean,\n'
+        '  "confidence": number (0.0 to 1.0),\n'
+        '  "items": [{"name": string, "quantity": number, "serving_unit": string|null}],\n'
+        '  "serving_unit": string|null,\n'
+        '  "notes": string|null\n'
+        "}\n"
         "Rules:\n"
-        "- item_name: concise, specific food name under 80 chars.\n"
-        "- quantity: numeric estimate in servings, default 1.0 if uncertain.\n"
-        "- reasoning: one sentence about visible cues.\n"
+        "- confidence reflects visual certainty.\n"
+        "- if uncertain, keep confidence low and use conservative names.\n"
+        "- item name should be concise and specific.\n"
+        "- quantity must be in servings and > 0.\n"
         f"- image_mime_type: {mime_type}\n"
         f"- user_context: age={age}, baseline_A1C={a1c}, existing_conditions={conditions}\n"
     )
@@ -254,7 +347,7 @@ def scan_food_image(
         prompt += f"- optional_user_hint: {hint}\n"
 
     try:
-        text = _ollama_vision_chat(prompt, image_bytes)
+        text = await _ollama_vision_chat(prompt, image_bytes)
         parsed = _parse_image_response(text)
         parsed.model_version = settings.OLLAMA_VISION_MODEL
         return parsed

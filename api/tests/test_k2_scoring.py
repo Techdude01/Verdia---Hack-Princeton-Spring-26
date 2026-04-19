@@ -1,3 +1,5 @@
+import pytest
+
 from app.lib import llm
 from app.scoring import gemini
 
@@ -13,11 +15,16 @@ def test_parse_k2_response_json():
 
 def test_parse_image_response_json():
     result = gemini._parse_image_response(
-        '{"item_name":"Chicken Caesar Salad","quantity":1.0,"reasoning":"Visible leafy greens, grilled chicken, and dressing indicate a Caesar-style salad."}'
+        (
+            '{"is_food":true,"confidence":0.92,"items":[{"name":"Chicken Caesar Salad","quantity":1.0,'
+            '"serving_unit":"bowl"}],"serving_unit":"bowl","notes":"Visible leafy greens and grilled chicken."}'
+        )
     )
     assert result.item_name == "Chicken Caesar Salad"
     assert result.quantity == 1.0
-    assert "leafy greens" in result.reasoning
+    assert result.is_food is True
+    assert result.confidence == 0.92
+    assert result.items[0].serving_unit == "bowl"
 
 
 def test_parse_k2_response_with_trailing_text():
@@ -102,15 +109,19 @@ def test_score_food_retries_after_placeholder_reasoning(monkeypatch):
     assert "moderate post-meal glucose rise" in result.reasoning
 
 
-def test_scan_food_image_uses_multimodal_response(monkeypatch):
+@pytest.mark.asyncio
+async def test_scan_food_image_uses_multimodal_response(monkeypatch):
     monkeypatch.setattr(gemini.settings, "OLLAMA_VISION_MODEL", "gemma3:test")
-    monkeypatch.setattr(
-        gemini,
-        "_ollama_vision_chat",
-        lambda prompt, image_bytes: '{"item_name":"Avocado toast","quantity":1.5,"reasoning":"Toast slice with avocado spread is visible."}',
-    )
 
-    result = gemini.scan_food_image(
+    async def _fake_ollama(prompt: str, image_bytes: bytes) -> str:
+        return (
+            '{"is_food":true,"confidence":0.85,"items":[{"name":"Avocado toast","quantity":1.5,'
+            '"serving_unit":"serving"}],"serving_unit":"serving","notes":"Toast slice with avocado spread is visible."}'
+        )
+
+    monkeypatch.setattr(gemini, "_ollama_vision_chat", _fake_ollama)
+
+    result = await gemini.scan_food_image(
         image_bytes=b"test-image",
         mime_type="image/jpeg",
         profile={"baseline_A1C": 5.8},
@@ -119,17 +130,23 @@ def test_scan_food_image_uses_multimodal_response(monkeypatch):
 
     assert result.item_name == "Avocado toast"
     assert result.quantity == 1.5
+    assert result.confidence == 0.85
     assert result.model_version == "gemma3:test"
 
 
-def test_scan_food_image_falls_back_when_ollama_errors(monkeypatch):
-    monkeypatch.setattr(gemini, "_ollama_vision_chat", lambda prompt, image_bytes: (_ for _ in ()).throw(RuntimeError("ollama down")))
+@pytest.mark.asyncio
+async def test_scan_food_image_falls_back_when_ollama_errors(monkeypatch):
+    async def _raise_ollama(prompt: str, image_bytes: bytes) -> str:
+        raise RuntimeError("ollama down")
 
-    result = gemini.scan_food_image(
+    monkeypatch.setattr(gemini, "_ollama_vision_chat", _raise_ollama)
+
+    result = await gemini.scan_food_image(
         image_bytes=b"test-image",
         mime_type="image/jpeg",
         item_hint="protein shake",
     )
 
     assert result.item_name == "protein shake"
+    assert result.confidence == 0.0
     assert result.model_version == "heuristic-v1"

@@ -15,13 +15,13 @@ from app.insurance import pricing
 log = logging.getLogger(__name__)
 
 
-def infer_food_from_image(
+async def infer_food_from_image(
     image_bytes: bytes,
     mime_type: str,
     profile: dict,
     item_hint: str | None = None,
 ) -> gemini_mod.FoodImageResult:
-    return gemini_mod.scan_food_image(
+    return await gemini_mod.scan_food_image(
         image_bytes=image_bytes,
         mime_type=mime_type,
         profile=profile,

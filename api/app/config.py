@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     K2THINK_API_URL: str = "https://api.k2think.ai/v1/chat/completions"
     OLLAMA_API_URL: str = "http://localhost:11434/api/chat"
     OLLAMA_VISION_MODEL: str = "gemma3:4b"
+    OLLAMA_VISION_TIMEOUT_SECONDS: float = 8.0
+    OLLAMA_VISION_MAX_RETRIES: int = 3
+    VISION_CONFIDENCE_THRESHOLD: float = 0.65
     TAVILY_API_KEY: str = ""
     TAVILY_API_URL: str = "https://api.tavily.com/search"
 
