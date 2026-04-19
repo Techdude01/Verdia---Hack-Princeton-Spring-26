@@ -15,6 +15,7 @@ from app.db.session import get_db
 from app.ingestion import knot_client, webhooks
 from app.config import get_settings
 from app.scoring import gemini, pipeline
+from app.scoring.gemini import NotFoodError
 from app.redis_client import get_redis
 
 router = APIRouter(prefix="/patient", tags=["patient"])
@@ -198,7 +199,12 @@ def add_food(
     db.commit()
     db.refresh(event)
 
-    summary = pipeline.process_food_event(db, event)
+    try:
+        summary = pipeline.process_food_event(db, event)
+    except NotFoodError as exc:
+        db.delete(event)
+        db.commit()
+        raise HTTPException(status_code=422, detail=str(exc))
     r = get_redis()
     if r is not None:
         pipeline.publish_score_update(r, user.id, summary)
