@@ -1,4 +1,7 @@
+"use client";
+
 import { ReactNode } from "react";
+import { useAuth } from "@clerk/nextjs";
 
 import { AnnouncementTicker } from "@/components/layout/announcement-ticker";
 import { GlobalNav } from "@/components/layout/global-nav";
@@ -12,11 +15,16 @@ export function AppShell({
   children: ReactNode;
   role: AppRole;
 }) {
+  const { isSignedIn } = useAuth();
+
   return (
-    <div className={`app-shell app-shell--${role}`} data-role={role}>
+    <div
+      className={`app-shell app-shell--${role}${isSignedIn ? "" : " app-shell--with-ticker"}`}
+      data-role={role}
+    >
       <div aria-hidden="true" className="role-theme-wash" />
       <LayoutBackdrop />
-      <AnnouncementTicker />
+      {!isSignedIn ? <AnnouncementTicker /> : null}
       <GlobalNav role={role} />
       <div className="layout-grid">
         <div className="layout-subgrid">
