@@ -223,8 +223,11 @@ function utcDayKey(date: Date): string {
  *   neutral baseline (50) at the window start. This makes the 7D and 30D
  *   toggles produce visually distinct curves even when every real sample
  *   is clustered into today.
- * - When all rendered points fall on a single UTC day, switch x-axis
- *   labels to time-of-day; otherwise show short dates.
+ * - Each point also carries `tMs` (numeric epoch ms) so `TrendChart` can
+ *   render a true numeric time axis. Ticks then space evenly across the
+ *   window instead of one tick per data point — which previously caused
+ *   "Apr 19, Apr 19, Apr 19, …" duplication when hundreds of samples fell
+ *   on the same UTC day.
  */
 export function toChartSeries(
   scores: PatientTrendResponse["scores"],
@@ -250,19 +253,25 @@ export function toChartSeries(
   points.push(...inWindow);
   const uniqueDays = new Set(points.map(({ parsed }) => utcDayKey(parsed)));
   const useTimeLabels = uniqueDays.size <= 1;
-  return points.map(({ item }) => ({
+  return points.map(({ item, parsed }) => ({
     label: useTimeLabels ? formatTime(item.t) : formatDate(item.t),
     score: Math.round(item.score * 10) / 10,
     risk: cnRiskFromBand(item.band),
     t: item.t,
+    tMs: parsed.getTime(),
   }));
 }
 
 export function toPremiumSeries(premiums: PatientTrendResponse["premiums"]) {
-  return premiums.map((item) => ({
-    label: formatDate(item.t),
-    premium: Math.round(item.adjusted_cents) / 100,
-  }));
+  return premiums.map((item) => {
+    const parsed = parseInstant(item.t);
+    return {
+      label: formatDate(item.t),
+      premium: Math.round(item.adjusted_cents) / 100,
+      t: item.t,
+      tMs: parsed.getTime(),
+    };
+  });
 }
 
 export function buildPreviewTrend(base: number, count = 7) {
