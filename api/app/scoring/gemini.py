@@ -8,7 +8,6 @@ genuinely needs Tavily search; the default path is one HTTP round-trip.
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import logging
 import threading
@@ -23,6 +22,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from app.config import get_settings
 from app.lib.llm import run_agent
+from app.scoring import vision_backends
 
 log = logging.getLogger(__name__)
 settings = get_settings()
@@ -34,8 +34,9 @@ class NotFoodError(ValueError):
     """Raised when the item is not a food or drink."""
 
 
-VISION_BACKEND_OLLAMA = "ollama"
-VISION_BACKEND_LMSTUDIO = "lmstudio"
+VISION_BACKEND_OLLAMA = vision_backends.OLLAMA
+VISION_BACKEND_LMSTUDIO = vision_backends.LMSTUDIO
+VISION_BACKEND_GEMINI = vision_backends.GEMINI
 
 _JSON_VISION_SYSTEM_PROMPT = (
     "You parse food/drink photos into JSON for a clinical nutrition app.\n"
@@ -141,8 +142,20 @@ _NON_FOOD_KEYWORDS = [
     "shirt", "pants", "shoes", "jacket", "sock", "hat", "glove",
     "book", "pen", "pencil", "notebook", "folder", "stapler",
     "shampoo", "soap", "toothpaste", "deodorant", "lotion", "razor",
-    "toy", "game", "lego", "puzzle", "doll",
-    "battery", "bulb", "outlet", "switch", "remote",
+    "toy", "lego", "puzzle", "doll",
+    "battery", "batteries", "bulb", "outlet", "remote",
+    "thermometer", "bandage", "band-aid", "ointment", "antiseptic",
+    "vitamin", "supplement", "multivitamin", "prenatal",
+    "wipe", "wipes", "diaper", "tampon", "tissue", "tissues",
+    "maxi pad", "pantyliner", "feminine",
+    "paper towel", "toilet paper", "napkin",
+    "detergent", "cleaner", "disinfect", "bleach", "lysol",
+    "antiperspirant", "perfume", "cologne", "fragrance",
+    "ibuprofen", "acetaminophen", "aspirin", "tylenol", "advil", "motrin",
+    "medicine", "medication", "pill", "capsule",
+    "sunscreen", "moisturiz", "conditioner", "shaving",
+    "floss", "mouthwash", "whitening", "toothbrush",
+    "candle", "matches", "lighter",
 ]
 
 
@@ -449,56 +462,11 @@ def _fallback_image_result(item_hint: str | None, reason: str) -> FoodImageResul
 
 
 def _active_vision_backend() -> str:
-    backend = (settings.VISION_BACKEND or VISION_BACKEND_OLLAMA).strip().lower()
-    if backend not in {VISION_BACKEND_OLLAMA, VISION_BACKEND_LMSTUDIO}:
-        log.warning("Unknown VISION_BACKEND=%r, falling back to ollama", backend)
-        return VISION_BACKEND_OLLAMA
-    return backend
+    return vision_backends.get_backend().name
 
 
 def _active_vision_model_name() -> str:
-    if _active_vision_backend() == VISION_BACKEND_LMSTUDIO:
-        return settings.LMSTUDIO_VISION_MODEL
-    return settings.OLLAMA_VISION_MODEL
-
-
-def _build_ollama_payload(
-    *, system_prompt: str, user_prompt: str, encoded_image: str, json_mode: bool
-) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "model": settings.OLLAMA_VISION_MODEL,
-        "stream": False,
-        "options": {"temperature": 0.2 if json_mode else 0.0, "top_p": 0.9},
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt, "images": [encoded_image]},
-        ],
-    }
-    if json_mode:
-        payload["format"] = "json"
-    return payload
-
-
-def _build_lmstudio_payload(
-    *, system_prompt: str, user_prompt: str, encoded_image: str, mime_type: str, json_mode: bool
-) -> dict[str, Any]:
-    image_data_url = f"data:{mime_type or 'image/jpeg'};base64,{encoded_image}"
-    return {
-        "model": settings.LMSTUDIO_VISION_MODEL,
-        "stream": False,
-        "temperature": 0.2 if json_mode else 0.0,
-        "top_p": 0.9,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": user_prompt},
-                    {"type": "image_url", "image_url": {"url": image_data_url}},
-                ],
-            },
-        ],
-    }
+    return vision_backends.get_backend().model_name()
 
 
 async def _post_vision_with_retry(
@@ -535,39 +503,22 @@ async def _call_vision_chat(
     image_bytes: bytes,
     mime_type: str = "image/jpeg",
     json_mode: bool = False,
+    backend_name: str | None = None,
 ) -> str:
-    encoded_image = base64.b64encode(image_bytes).decode("ascii")
-    backend = _active_vision_backend()
-    if backend == VISION_BACKEND_LMSTUDIO:
-        payload = _build_lmstudio_payload(
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            encoded_image=encoded_image,
-            mime_type=mime_type,
-            json_mode=json_mode,
-        )
-        headers = {"Authorization": f"Bearer {settings.LMSTUDIO_API_KEY or 'lm-studio'}"}
-        data = await _post_vision_with_retry(
-            url=settings.LMSTUDIO_API_URL, payload=payload, headers=headers
-        )
-        choices = data.get("choices") or []
-        message = (choices[0].get("message") if choices else {}) or {}
-        content = str(message.get("content", "")).strip()
-        if not content:
-            raise ValueError("Empty response content from LM Studio vision model")
-        return content
-
-    payload = _build_ollama_payload(
+    backend = vision_backends.get_backend(backend_name)
+    request = backend.build(
         system_prompt=system_prompt,
         user_prompt=user_prompt,
-        encoded_image=encoded_image,
+        image_bytes=image_bytes,
+        mime_type=mime_type,
         json_mode=json_mode,
     )
-    data = await _post_vision_with_retry(url=settings.OLLAMA_API_URL, payload=payload)
-    content = str((data.get("message") or {}).get("content", "")).strip()
-    if not content:
-        raise ValueError("Empty response content from Ollama vision model")
-    return content
+    data = await _post_vision_with_retry(
+        url=request.url,
+        payload=request.payload,
+        headers=request.headers or None,
+    )
+    return backend.parse(data)
 
 
 async def _ollama_vision_chat(prompt: str, image_bytes: bytes) -> str:

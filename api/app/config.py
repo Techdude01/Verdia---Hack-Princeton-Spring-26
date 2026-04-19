@@ -24,13 +24,17 @@ class Settings(BaseSettings):
     VISION_MAX_CONCURRENT_REQUESTS: int = 2
     VISION_CONFIDENCE_THRESHOLD: float = 0.5
 
-    # Vision backend selector: "ollama" or "lmstudio".
-    # LM Studio exposes an OpenAI-compatible Chat Completions API; point this
-    # at a multimodal model loaded in LM Studio (e.g. gemma-4-E4B-it).
+    # Vision backend selector: "ollama" | "lmstudio" | "gemini".
+    # - ollama / lmstudio: local Gemma (no quota, requires a running daemon).
+    # - gemini: cloud Gemma via Google's Gemini API (1500 free RPD on Gemma 4).
     VISION_BACKEND: str = "ollama"
     LMSTUDIO_API_URL: str = "http://host.docker.internal:1234/v1/chat/completions"
     LMSTUDIO_VISION_MODEL: str = "lmstudio-community/gemma-4-E4B-it-GGUF"
     LMSTUDIO_API_KEY: str = "lm-studio"
+    # Cloud Gemma via Gemini API. {model} is substituted at call time.
+    GEMINI_API_KEY: str = ""
+    GEMINI_API_URL: str = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    GEMINI_VISION_MODEL: str = "gemma-4-31b-it"
     TAVILY_API_KEY: str = ""
     TAVILY_API_URL: str = "https://api.tavily.com/search"
 

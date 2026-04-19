@@ -61,6 +61,9 @@ Required/important env vars:
 | `OLLAMA_VISION_MAX_RETRIES` | No | Retry count with backoff for local vision calls (default `3`) |
 | `VISION_MAX_CONCURRENT_REQUESTS` | No | Throttles concurrent vision calls for better multi-user stability (default `2`) |
 | `VISION_CONFIDENCE_THRESHOLD` | No | Below this, image flow requires user confirmation before scoring (default `0.50`) |
+| `VISION_BACKEND` | No | Toggle for the vision model: `ollama` (local, default), `lmstudio` (local OpenAI-compatible), or `gemini` (cloud Gemma via Gemini API, 1500 free RPD on Gemma 4) |
+| `GEMINI_API_KEY` | No | Required when `VISION_BACKEND=gemini`. Get one at https://aistudio.google.com/apikey |
+| `GEMINI_VISION_MODEL` | No | Cloud Gemma model name (default `gemma-4-31b-it`) |
 | `TAVILY_API_KEY` | No | Improves branded/ambiguous product lookup |
 | `REDIS_URL` | No | Enables realtime pub/sub fanout |
 | `KNOT_CLIENT_ID` / `KNOT_SECRET` | No | Knot sandbox integration |

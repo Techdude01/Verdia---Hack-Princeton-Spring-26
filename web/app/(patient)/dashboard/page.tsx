@@ -45,8 +45,10 @@ const TREND_REFETCH_INTERVAL_MS = 1500;
 const TREND_RANGES = [
   { label: "7D", days: 7 },
   { label: "30D", days: 30 },
+  { label: "60D", days: 60 },
 ] as const;
 type TrendRangeDays = (typeof TREND_RANGES)[number]["days"];
+const TREND_FETCH_DAYS = Math.max(...TREND_RANGES.map((r) => r.days));
 
 export default function PatientDashboard() {
   const { request } = useApi();
@@ -63,7 +65,7 @@ export default function PatientDashboard() {
     try {
       const [dashboard, trends] = await Promise.all([
         request<PatientDashboardResponse>("/patient/dashboard"),
-        request<PatientTrendResponse>("/patient/trends?days=30"),
+        request<PatientTrendResponse>(`/patient/trends?days=${TREND_FETCH_DAYS}`),
       ]);
       const nextState = { dashboard, trends };
       setState(nextState);
@@ -85,7 +87,7 @@ export default function PatientDashboard() {
     if (now - trendRefetchAtRef.current < TREND_REFETCH_INTERVAL_MS) return;
     trendRefetchAtRef.current = now;
     try {
-      const trends = await request<PatientTrendResponse>("/patient/trends?days=30");
+      const trends = await request<PatientTrendResponse>(`/patient/trends?days=${TREND_FETCH_DAYS}`);
       setState((current) => (current ? { ...current, trends } : current));
     } catch {
       /* trends are best-effort; keep prior state */

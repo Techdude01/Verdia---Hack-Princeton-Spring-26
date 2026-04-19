@@ -22,6 +22,7 @@ import sys
 from collections import Counter
 
 from sqlalchemy import desc
+from sqlalchemy.orm import joinedload
 
 from app.db import models
 from app.db.session import SessionLocal
@@ -66,6 +67,7 @@ def main() -> None:
 
         all_events = (
             db.query(models.FoodEvent)
+            .options(joinedload(models.FoodEvent.score))
             .filter(models.FoodEvent.user_id == user.id)
             .all()
         )

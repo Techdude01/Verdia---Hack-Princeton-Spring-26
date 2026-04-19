@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -26,6 +26,41 @@ log = logging.getLogger(__name__)
 settings = get_settings()
 
 _SKIP_ORDER_STATUSES = {"CANCELLED", "REFUNDED", "RETURNED", "FAILED"}
+
+# Knot's sandbox stamps transactions with synthetic dates that can be months or
+# years behind the current date. We map every account's newest transaction to
+# "today" and shift the rest by the same delta so dashboards see "live" data.
+_DATE_SHIFT_THRESHOLD = timedelta(days=14)
+
+
+def _date_shift_for_account(account: models.KnotAccount) -> timedelta:
+    """Return the persisted date shift for this Knot account (zero if unset)."""
+    raw = account.raw_json if isinstance(account.raw_json, dict) else {}
+    seconds = raw.get("date_shift_seconds")
+    if isinstance(seconds, (int, float)):
+        return timedelta(seconds=float(seconds))
+    return timedelta(0)
+
+
+def _compute_date_shift(transactions: list[dict[str, Any]]) -> timedelta:
+    """Compute a delta that maps the newest tx in this page to ~now.
+
+    Returns timedelta(0) when no shift is needed (newest tx already recent).
+    """
+    max_dt: datetime | None = None
+    for tx in transactions:
+        raw = tx.get("datetime") or tx.get("date") or tx.get("timestamp")
+        if not raw:
+            continue
+        parsed = _parse_timestamp(raw)
+        if max_dt is None or parsed > max_dt:
+            max_dt = parsed
+    if max_dt is None:
+        return timedelta(0)
+    delta = datetime.utcnow() - max_dt
+    if delta < _DATE_SHIFT_THRESHOLD:
+        return timedelta(0)
+    return delta
 
 
 def verify_signature(body: bytes, signature_header: str | None) -> bool:
@@ -142,8 +177,13 @@ def ingest_transactions(
     user: models.User,
     transactions: list[dict[str, Any]],
     merchant: dict[str, Any] | None = None,
+    *,
+    date_shift: timedelta = timedelta(0),
 ) -> list[models.FoodEvent]:
     """Upsert a list of Knot transactions into FoodEvent rows.
+
+    `date_shift` is added to each transaction's parsed datetime, used to map
+    Knot sandbox dates onto a recent window. Pass `timedelta(0)` to disable.
 
     Returns only the events that were created or materially changed.
     """
@@ -164,7 +204,7 @@ def ingest_transactions(
                 raw_json={"last_transaction_id": _transaction_id(tx)},
             )
 
-        occurred = _parse_timestamp(tx.get("datetime") or tx.get("date") or tx.get("timestamp"))
+        occurred = _parse_timestamp(tx.get("datetime") or tx.get("date") or tx.get("timestamp")) + date_shift
         products = tx.get("products") or tx.get("line_items") or []
         tx_prefix = _transaction_prefix(tx)
 
@@ -303,6 +343,7 @@ async def sync_transactions_for_merchant(
     db.refresh(account)
 
     cursor = account.sync_cursor
+    date_shift = _date_shift_for_account(account)
     pages = 0
     total_transactions = 0
     changed_events: list[models.FoodEvent] = []
@@ -319,9 +360,24 @@ async def sync_transactions_for_merchant(
         page_transactions = page.get("transactions") or []
         next_cursor = page.get("next_cursor")
 
-        changed_events.extend(ingest_transactions(db, user, page_transactions, merchant=page_merchant))
+        if pages == 0 and date_shift == timedelta(0) and page_transactions:
+            date_shift = _compute_date_shift(page_transactions)
+
+        changed_events.extend(
+            ingest_transactions(
+                db, user, page_transactions, merchant=page_merchant, date_shift=date_shift
+            )
+        )
         total_transactions += len(page_transactions)
         pages += 1
+
+        account_raw: dict[str, Any] = {
+            "last_sync_limit": limit,
+            "last_sync_page_size": len(page_transactions),
+            "last_sync_next_cursor": next_cursor,
+        }
+        if date_shift != timedelta(0):
+            account_raw["date_shift_seconds"] = int(date_shift.total_seconds())
 
         account = upsert_knot_account(
             db,
@@ -331,11 +387,7 @@ async def sync_transactions_for_merchant(
             connection_status="connected",
             sync_cursor=next_cursor or cursor,
             last_synced_at=datetime.utcnow(),
-            raw_json={
-                "last_sync_limit": limit,
-                "last_sync_page_size": len(page_transactions),
-                "last_sync_next_cursor": next_cursor,
-            },
+            raw_json=account_raw,
         )
         db.commit()
         db.refresh(account)
@@ -368,11 +420,19 @@ async def refresh_updated_transactions(
         if tx:
             transactions.append(tx)
 
+    existing_account = (
+        db.query(models.KnotAccount)
+        .filter(models.KnotAccount.user_id == user.id, models.KnotAccount.merchant_id == merchant_id)
+        .first()
+    )
+    date_shift = _date_shift_for_account(existing_account) if existing_account else timedelta(0)
+
     events = ingest_transactions(
         db,
         user,
         transactions,
         merchant={"id": merchant_id, "name": merchant_name} if merchant_id else None,
+        date_shift=date_shift,
     )
     account = upsert_knot_account(
         db,

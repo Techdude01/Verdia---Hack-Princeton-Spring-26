@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, File, Form, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import desc
+from sqlalchemy import and_, desc, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.auth.clerk import get_current_user, require_role
@@ -148,12 +148,26 @@ def dashboard(
     # score-explain card both see the full picture. Manual entries surface
     # even while they're still "Scoring…" because the user submitted them;
     # Knot rows only join the timeline once K2 has classified them as food.
+    #
+    # Scored Knot events are always included even when their `occurred_at`
+    # falls outside the 30-day window — Knot's sandbox stamps synthetic
+    # dates that can be months stale, and we still want those purchases to
+    # appear in the timeline so the demo never goes empty.
     timeline_window_start = datetime.utcnow() - timedelta(days=30)
     recent_events_raw = (
         db.query(models.FoodEvent)
         .options(joinedload(models.FoodEvent.score))
+        .outerjoin(models.FoodScore)
         .filter(models.FoodEvent.user_id == user.id)
-        .filter(models.FoodEvent.occurred_at >= timeline_window_start)
+        .filter(
+            or_(
+                models.FoodEvent.occurred_at >= timeline_window_start,
+                and_(
+                    models.FoodEvent.source == "knot",
+                    models.FoodScore.id.isnot(None),
+                ),
+            )
+        )
         .order_by(desc(models.FoodEvent.occurred_at))
         .limit(500)
         .all()
