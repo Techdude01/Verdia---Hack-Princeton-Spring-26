@@ -54,10 +54,12 @@ Required/important env vars:
 | `CLERK_JWKS_URL` | Yes (auth) | JWT verification |
 | `K2THINK_API_KEY` | No | If empty, heuristic scorer is used |
 | `K2THINK_MAX_OUTPUT_TOKENS` | No | Caps K2 completion size for faster responses (default `120`) |
+| `K2THINK_MAX_CONCURRENT_REQUESTS` | No | Throttles concurrent K2 calls to reduce burst failures (default `3`) |
 | `OLLAMA_API_URL` | No | Local Ollama chat endpoint for vision parsing (`http://localhost:11434/api/chat`, Docker-to-host often `http://host.docker.internal:11434/api/chat`) |
 | `OLLAMA_VISION_MODEL` | No | Local vision model (recommended: `gemma3:4b`) |
 | `OLLAMA_VISION_TIMEOUT_SECONDS` | No | Per-attempt timeout budget for local vision calls (default `8`) |
 | `OLLAMA_VISION_MAX_RETRIES` | No | Retry count with backoff for local vision calls (default `3`) |
+| `VISION_MAX_CONCURRENT_REQUESTS` | No | Throttles concurrent vision calls for better multi-user stability (default `2`) |
 | `VISION_CONFIDENCE_THRESHOLD` | No | Below this, image flow requires user confirmation before scoring (default `0.50`) |
 | `TAVILY_API_KEY` | No | Improves branded/ambiguous product lookup |
 | `REDIS_URL` | No | Enables realtime pub/sub fanout |

@@ -26,6 +26,8 @@ from app.lib.llm import run_agent
 
 log = logging.getLogger(__name__)
 settings = get_settings()
+_K2_SEMAPHORE = asyncio.Semaphore(max(1, int(settings.K2THINK_MAX_CONCURRENT_REQUESTS)))
+_VISION_SEMAPHORE = asyncio.Semaphore(max(1, int(settings.VISION_MAX_CONCURRENT_REQUESTS)))
 
 
 class NotFoodError(ValueError):
@@ -220,6 +222,11 @@ def _heuristic_score(item_name: str) -> FoodScoreResult:
         reasoning=f"{item_name} has a moderate expected impact on blood glucose; portion size and preparation matter.",
         model_version="heuristic-v1",
     )
+
+
+def score_food_heuristic(item_name: str) -> FoodScoreResult:
+    """Public wrapper for deterministic heuristic fallback scoring."""
+    return _heuristic_score(item_name)
 
 
 def _prompt(
@@ -496,23 +503,24 @@ async def _post_vision_with_retry(
     timeout_s = max(1.0, float(settings.OLLAMA_VISION_TIMEOUT_SECONDS))
     max_retries = max(1, int(settings.OLLAMA_VISION_MAX_RETRIES))
     timeout = httpx.Timeout(timeout_s, connect=min(3.0, timeout_s))
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        for attempt in range(max_retries):
-            try:
-                response = await client.post(url, json=payload, headers=headers)
-                response.raise_for_status()
-                return response.json()
-            except (httpx.HTTPError, ValueError) as exc:
-                if attempt == max_retries - 1:
-                    raise
-                backoff = 0.35 * (2**attempt)
-                log.warning(
-                    "Retrying vision call after error (%s/%s): %s",
-                    attempt + 1,
-                    max_retries,
-                    exc,
-                )
-                await asyncio.sleep(backoff)
+    async with _VISION_SEMAPHORE:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            for attempt in range(max_retries):
+                try:
+                    response = await client.post(url, json=payload, headers=headers)
+                    response.raise_for_status()
+                    return response.json()
+                except (httpx.HTTPError, ValueError) as exc:
+                    if attempt == max_retries - 1:
+                        raise
+                    backoff = 0.35 * (2**attempt)
+                    log.warning(
+                        "Retrying vision call after error (%s/%s): %s",
+                        attempt + 1,
+                        max_retries,
+                        exc,
+                    )
+                    await asyncio.sleep(backoff)
     raise RuntimeError("Unreachable vision retry state")
 
 
@@ -802,37 +810,38 @@ async def _k2_chat_json(prompt: str) -> str:
         connect=2.0,
     )
     chunks: list[str] = []
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        async with client.stream(
-            "POST",
-            settings.K2THINK_API_URL,
-            json=payload,
-            headers=headers,
-        ) as response:
-            response.raise_for_status()
-            async for line in response.aiter_lines():
-                if not line:
-                    continue
-                line = line.strip()
-                if line.startswith("data:"):
-                    line = line[5:].strip()
-                if not line or line == "[DONE]":
-                    continue
-                try:
-                    event = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
+    async with _K2_SEMAPHORE:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            async with client.stream(
+                "POST",
+                settings.K2THINK_API_URL,
+                json=payload,
+                headers=headers,
+            ) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if not line:
+                        continue
+                    line = line.strip()
+                    if line.startswith("data:"):
+                        line = line[5:].strip()
+                    if not line or line == "[DONE]":
+                        continue
+                    try:
+                        event = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
 
-                streamed = _extract_k2_stream_text(event)
-                if streamed:
-                    chunks.append(streamed)
-                    continue
+                    streamed = _extract_k2_stream_text(event)
+                    if streamed:
+                        chunks.append(streamed)
+                        continue
 
-                # Some gateways return a single non-stream payload even when stream=true.
-                try:
-                    return _extract_k2_non_stream_text(event)
-                except ValueError:
-                    continue
+                    # Some gateways return a single non-stream payload even when stream=true.
+                    try:
+                        return _extract_k2_non_stream_text(event)
+                    except ValueError:
+                        continue
 
     text = "".join(chunks).strip()
     if not text:

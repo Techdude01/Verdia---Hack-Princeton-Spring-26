@@ -219,9 +219,7 @@ async def process_food_event_async(db: Session, event: models.FoodEvent) -> dict
         profile=profile,
         evidence=_build_scoring_evidence(event),
     )
-    return await asyncio.to_thread(
-        _persist_score_and_aggregates, db, event, score_result
-    )
+    return _persist_score_and_aggregates(db, event, score_result)
 
 
 def process_food_event(db: Session, event: models.FoodEvent) -> dict:
@@ -314,28 +312,17 @@ async def process_image_event_in_background(
 
         profile = (event.user.profile_json or {}) if event.user else {}
 
-        # Run both vision passes concurrently. The JSON path gives us a structured
-        # name, OCR text, ingredients, and confidence (which the K2 scorer treats
-        # as evidence). The free-text context fills in observed details + uncertainty.
-        json_task = asyncio.create_task(
-            gemini_mod.scan_food_image(
+        # Run structured vision first, then optional context. This lowers external
+        # model pressure when multiple users upload simultaneously.
+        try:
+            json_outcome = await gemini_mod.scan_food_image(
                 image_bytes=normalized_bytes,
                 mime_type=normalized_mime,
                 profile=profile,
                 item_hint=explicit_item_hint,
             )
-        )
-        context_task = asyncio.create_task(
-            gemini_mod.scan_food_image_context(
-                image_bytes=normalized_bytes,
-                mime_type=normalized_mime,
-                profile=profile,
-                item_hint=explicit_item_hint,
-            )
-        )
-        json_outcome, context_outcome = await asyncio.gather(
-            json_task, context_task, return_exceptions=True
-        )
+        except BaseException as exc:
+            json_outcome = exc
         if isinstance(json_outcome, BaseException):
             log.exception(
                 "Background vision (JSON) failed for event %s: %s", event_id, json_outcome
@@ -343,6 +330,16 @@ async def process_image_event_in_background(
             image_result = None
         else:
             image_result = json_outcome
+
+        try:
+            context_outcome = await gemini_mod.scan_food_image_context(
+                image_bytes=normalized_bytes,
+                mime_type=normalized_mime,
+                profile=profile,
+                item_hint=explicit_item_hint,
+            )
+        except BaseException as exc:
+            context_outcome = exc
         if isinstance(context_outcome, BaseException):
             log.exception(
                 "Background vision (context) failed for event %s: %s", event_id, context_outcome
@@ -413,8 +410,27 @@ async def process_image_event_in_background(
             summary = await process_food_event_async(db, event)
         except gemini_mod.NotFoodError as exc:
             log.warning("Background scoring rejected non-food event %s: %s", event_id, exc)
-            _mark_event_failed(db, event, user_id, str(exc))
-            return
+            if event.source == "image":
+                fallback_name = (
+                    (explicit_item_hint or "").strip()
+                    or (contextual_item_name or "").strip()
+                    or event.item_name
+                )
+                try:
+                    fallback_result = gemini_mod.score_food_heuristic(fallback_name)
+                except gemini_mod.NotFoodError:
+                    _mark_event_failed(db, event, user_id, str(exc))
+                    return
+                summary = _persist_score_and_aggregates(db, event, fallback_result)
+                raw = dict(event.raw_json or {})
+                raw["scoring_status"] = "scored"
+                raw["scoring_fallback"] = "heuristic_after_not_food"
+                raw["scoring_fallback_reason"] = str(exc)
+                event.raw_json = raw
+                db.commit()
+            else:
+                _mark_event_failed(db, event, user_id, str(exc))
+                return
         except Exception:
             log.exception("Background scoring pipeline failed for event %s", event_id)
             _mark_event_failed(db, event, user_id, "scoring pipeline error")

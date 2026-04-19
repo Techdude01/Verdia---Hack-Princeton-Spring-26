@@ -15,11 +15,13 @@ class Settings(BaseSettings):
     K2THINK_TIMEOUT_SECONDS: float = 12.0
     K2THINK_MAX_RETRIES: int = 1
     K2THINK_MAX_OUTPUT_TOKENS: int = 120
+    K2THINK_MAX_CONCURRENT_REQUESTS: int = 3
     SCORE_CACHE_SIZE: int = 4096
     OLLAMA_API_URL: str = "http://localhost:11434/api/chat"
     OLLAMA_VISION_MODEL: str = "gemma4:e4b"
     OLLAMA_VISION_TIMEOUT_SECONDS: float = 8.0
     OLLAMA_VISION_MAX_RETRIES: int = 1
+    VISION_MAX_CONCURRENT_REQUESTS: int = 2
     VISION_CONFIDENCE_THRESHOLD: float = 0.5
 
     # Vision backend selector: "ollama" or "lmstudio".
