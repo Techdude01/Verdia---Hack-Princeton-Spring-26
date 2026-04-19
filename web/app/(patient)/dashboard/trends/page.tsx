@@ -1,89 +1,104 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import Link from "next/link";
-import {
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-} from "recharts";
+import { useEffect, useMemo, useState } from "react";
+import { ArrowLeftRight } from "lucide-react";
 
+import { AppShell } from "@/components/layout/app-shell";
+import { PageTransition } from "@/components/layout/page-transition";
+import { PatientAccessPanel } from "@/components/patient-access-panel";
+import { StructuralButton } from "@/components/ui/structural-button";
+import { TrendChart } from "@/components/ui/trend-chart";
 import { useApi } from "@/lib/api";
-
-type Trends = {
-  scores: { t: string; score: number; band: string }[];
-  premiums: { t: string; adjusted_cents: number }[];
-};
+import { formatCurrency, PatientTrendResponse, toChartSeries, toPremiumSeries } from "@/lib/verdia";
 
 export default function TrendsPage() {
   const { request } = useApi();
-  const [data, setData] = useState<Trends | null>(null);
+  const [data, setData] = useState<PatientTrendResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    request<Trends>("/patient/trends?days=30").then(setData).catch(console.error);
+    request<PatientTrendResponse>("/patient/trends?days=30").then(
+      (nextData) => {
+        setData(nextData);
+        setError(null);
+      },
+      (nextError: unknown) => {
+        setData(null);
+        setError(nextError instanceof Error ? nextError.message : "Failed to load trends");
+      },
+    );
   }, [request]);
 
-  if (!data) return <div className="p-10 text-slate-400">Loading…</div>;
-
-  const scoreSeries = data.scores.map((s) => ({
-    t: new Date(s.t).toLocaleDateString(),
-    score: Math.round(s.score * 100) / 100,
-  }));
-  const premiumSeries = data.premiums.map((p) => ({
-    t: new Date(p.t).toLocaleDateString(),
-    dollars: p.adjusted_cents / 100,
-  }));
+  const scoreSeries = useMemo(() => toChartSeries(data?.scores ?? []), [data]);
+  const premiumSeries = useMemo(() => toPremiumSeries(data?.premiums ?? []), [data]);
 
   return (
-    <main className="min-h-screen px-6 py-8 max-w-5xl mx-auto">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold tracking-tight">30-day trends</h1>
-        <Link href="/dashboard" className="text-sky-400 hover:text-sky-300 text-sm">
-          ← Dashboard
-        </Link>
-      </div>
+    <AppShell role="patient">
+      <PageTransition>
+        {error ? (
+          <PatientAccessPanel
+            title="This account cannot open patient trends."
+            error={error}
+          />
+        ) : null}
 
-      <div className="panel p-5 mt-6">
-        <div className="text-xs uppercase tracking-wider text-slate-400 mb-3">
-          Rolling metabolic score
-        </div>
-        <div className="h-64">
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={scoreSeries}>
-              <CartesianGrid stroke="#1e293b" />
-              <XAxis dataKey="t" stroke="#94a3b8" />
-              <YAxis domain={[0, 100]} stroke="#94a3b8" />
-              <Tooltip
-                contentStyle={{ background: "#0f172a", border: "1px solid #1e293b" }}
-              />
-              <Line type="monotone" dataKey="score" stroke="#34d399" strokeWidth={2} dot={false} />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
+        {!error ? (
+        <section className="landing-section">
+          <div className="glass-card chart-card span-full">
+            <div className="toolbar-row">
+              <div className="section-heading">
+                <div className="card-label">30-day trends</div>
+                <h1 className="section-title">Score movement and premium alignment.</h1>
+                <p className="section-copy">
+                  Compare metabolic score movement against pricing changes over the last month.
+                </p>
+              </div>
+              <StructuralButton href="/dashboard" variant="secondary">
+                Back to overview
+              </StructuralButton>
+            </div>
+          </div>
+        </section>
+        ) : null}
 
-      <div className="panel p-5 mt-5">
-        <div className="text-xs uppercase tracking-wider text-slate-400 mb-3">
-          Adjusted monthly premium ($)
-        </div>
-        <div className="h-64">
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={premiumSeries}>
-              <CartesianGrid stroke="#1e293b" />
-              <XAxis dataKey="t" stroke="#94a3b8" />
-              <YAxis stroke="#94a3b8" />
-              <Tooltip
-                contentStyle={{ background: "#0f172a", border: "1px solid #1e293b" }}
-              />
-              <Line type="monotone" dataKey="dollars" stroke="#38bdf8" strokeWidth={2} dot={false} />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
-    </main>
+        {!error && !data ? (
+          <section className="landing-section">
+            <div className="skeleton-card span-full skeleton-h-md" />
+            <div className="skeleton-card span-full skeleton-h-md" />
+          </section>
+        ) : null}
+
+        {!error && data ? (
+          <>
+            <section className="landing-section">
+              <div className="glass-card chart-card span-full">
+                <div className="toolbar-row">
+                  <div>
+                    <div className="card-label">Rolling score</div>
+                    <div className="card-copy">0 is best, 100 is highest metabolic risk.</div>
+                  </div>
+                  <ArrowLeftRight size={16} className="text-ink-muted" />
+                </div>
+                <TrendChart data={scoreSeries} dataKey="score" risk="medium" />
+              </div>
+            </section>
+
+            <section className="landing-section">
+              <div className="glass-card chart-card span-full">
+                <div className="toolbar-row">
+                  <div>
+                    <div className="card-label">Adjusted premium</div>
+                    <div className="card-copy">
+                      Latest premium {premiumSeries.length ? formatCurrency(Math.round(premiumSeries[premiumSeries.length - 1].premium * 100)) : "$0.00"}
+                    </div>
+                  </div>
+                </div>
+                <TrendChart data={premiumSeries} dataKey="premium" risk="low" />
+              </div>
+            </section>
+          </>
+        ) : null}
+      </PageTransition>
+    </AppShell>
   );
 }

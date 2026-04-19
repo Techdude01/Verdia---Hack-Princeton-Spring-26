@@ -10,3 +10,12 @@ dist/
 *.log
 .vscode/
 .idea/
+.pnpm-store/
+
+.agents/
+.claude/
+.cursor/
+.codex/
+AGENTS.md
+CLAUDE.md
+DASHBOARD_EXPLAINER.md

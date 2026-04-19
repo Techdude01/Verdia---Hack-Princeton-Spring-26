@@ -1,134 +1,158 @@
-# Metabolic Circuit Breaker
+# Verdia
+Healthcare-fintech dashboards that turn food purchases into real-time metabolic risk and premium adjustments.
 
-Verified food purchases → K2 Think agent-scored metabolic risk → dynamic insurance pricing.
-Prevents the expensive progression **T2D → ESRD** by replacing static wellness
-discounts with real-time, verified metabolic risk pricing.
+## Overview
+Verdia is built for two audiences:
+- **Patients** who need clear, event-level score explanations.
+- **Insurers** who need cohort-level signal before claims lag catches up.
 
-Two dashboards, one system:
-- **Patient** — score gauge, food log with K2 Think reasoning, premium-savings card.
-- **Insurer** — cohort risk distribution, projected claims savings, 835 remittance log.
+Why it exists: static wellness discounts are blunt. Verdia links verified purchase behavior to dynamic scoring and pricing so intervention can happen earlier.
 
-## Stack
+## Demo / Screenshots
+- Live app (local): `http://localhost:3000`
+- API docs: `http://localhost:8000/docs`
 
-| Layer      | Choice |
-|------------|-------|
-| Frontend   | Next.js 15 (App Router), TailwindCSS, Recharts, Clerk, socket.io-client |
-| Backend    | FastAPI + python-socketio, SQLAlchemy 2, Alembic |
-| AI         | K2 Think V2 ReAct agent + Tavily search + heuristic fallback |
-| Data       | PostgreSQL 16, Redis 7 |
-| Ingestion  | KnotAPI sandbox (Transaction Link) |
-| Deploy     | Docker Compose + ngrok |
+## Features
+- Real-time patient score updates (Socket.IO)
+- Food-event reasoning with K2 Think + Tavily lookup
+- Image-based food capture via local Ollama (Gemma 4B) that feeds the same scoring pipeline
+- 7-day rolling risk score + ADA risk banding
+- Premium adjustment logic + mock EDI 835 remittance output
+- Role-based dashboards (`patient`, `insurer`)
 
-## Quickstart
-
+## Installation
 ```bash
 cp .env.example .env
-# set DATABASE_URL to your Supabase Postgres URL (sslmode=require)
-# optional: set REDIS_URL to Upstash/Redis Cloud for realtime fanout
-docker compose up --build   # api + web (cloud storage)
+docker compose up --build
 ```
 
-If you want fully local storage for development, use the local profile:
-
+For fully local infra (Postgres + Redis included):
 ```bash
-docker compose --profile local up --build  # postgres + redis + api + web
+docker compose --profile local up --build
 ```
 
-- Web: http://localhost:3000
-- API: http://localhost:8000  (health at `/health`, docs at `/docs`)
-
-Seed demo cohort (~50 patients + 1 insurer, varied histories):
-
+## Usage
+Start and seed demo data:
 ```bash
+docker compose up --build
 docker compose exec api python -m scripts.seed_demo
 ```
 
-Seed Knot-style demo users with many transaction examples:
+Then open `http://localhost:3000`, sign in, and use:
+- **Patient view**: score, food timeline, trends
+- **Insurer view**: cohort heatmap, claims impact, remittance log
 
+## Configuration
+Required/important env vars:
+
+| Variable | Required | Notes |
+|---|---|---|
+| `DATABASE_URL` | Yes | Use `postgresql+psycopg://...` (Supabase: keep `sslmode=require`) |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Yes (auth) | Clerk frontend key |
+| `CLERK_SECRET_KEY` | Yes (auth) | Clerk backend key |
+| `CLERK_JWKS_URL` | Yes (auth) | JWT verification |
+| `K2THINK_API_KEY` | No | If empty, heuristic scorer is used |
+| `K2THINK_MAX_OUTPUT_TOKENS` | No | Caps K2 completion size for faster responses (default `120`) |
+| `K2THINK_MAX_CONCURRENT_REQUESTS` | No | Throttles concurrent K2 calls to reduce burst failures (default `3`) |
+| `OLLAMA_API_URL` | No | Local Ollama chat endpoint for vision parsing (`http://localhost:11434/api/chat`, Docker-to-host often `http://host.docker.internal:11434/api/chat`) |
+| `OLLAMA_VISION_MODEL` | No | Local vision model (recommended: `gemma3:4b`) |
+| `OLLAMA_VISION_TIMEOUT_SECONDS` | No | Per-attempt timeout budget for local vision calls (default `8`) |
+| `OLLAMA_VISION_MAX_RETRIES` | No | Retry count with backoff for local vision calls (default `3`) |
+| `VISION_MAX_CONCURRENT_REQUESTS` | No | Throttles concurrent vision calls for better multi-user stability (default `2`) |
+| `VISION_CONFIDENCE_THRESHOLD` | No | Below this, image flow requires user confirmation before scoring (default `0.50`) |
+| `VISION_BACKEND` | No | Toggle for the vision model: `ollama` (local, default), `lmstudio` (local OpenAI-compatible), or `gemini` (cloud Gemma via Gemini API, 1500 free RPD on Gemma 4) |
+| `GEMINI_API_KEY` | No | Required when `VISION_BACKEND=gemini`. Get one at https://aistudio.google.com/apikey |
+| `GEMINI_VISION_MODEL` | No | Cloud Gemma model name (default `gemma-4-31b-it`) |
+| `TAVILY_API_KEY` | No | Improves branded/ambiguous product lookup |
+| `REDIS_URL` | No | Enables realtime pub/sub fanout |
+| `KNOT_CLIENT_ID` / `KNOT_SECRET` | No | Knot sandbox integration |
+
+### ngrok for mobile/demo
 ```bash
-docker compose exec api python -m scripts.seed_knot_demo
+ngrok http 3000
+ngrok http 8000
+```
+Use the 3000 URL in your phone browser. Set `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_WS_URL` to the 8000 URL.
+
+## API Reference
+Core routes:
+- `GET /health` — API health check
+- `POST /patient/food` — create food event and trigger scoring pipeline
+- `POST /patient/food/image` — upload/take photo, extract schema `{is_food, confidence, items[], serving_unit, notes}` with local Ollama vision; low-confidence detections return `requires_confirmation` before scoring
+- `POST /patient/knot/session` — create Knot session (stub if creds missing)
+- `GET /insurer/cohort` — cohort metrics
+- `GET /insurer/claims` — claims/remittance history
+- `POST /webhook/knot` — Knot webhook ingestion
+
+Socket events:
+- `score_update`
+- `cohort_member_update`
+
+## Architecture Diagram
+```mermaid
+%%{init: {"flowchart": {"curve": "linear", "nodeSpacing": 40, "rankSpacing": 55}} }%%
+flowchart TB
+  U[Users: Patient / Insurer] --> W[Frontend: Next.js 15 + Clerk]
+  W -->|REST API + Socket.IO| A[Backend: FastAPI + python-socketio]
+  A -->|score_update, cohort_member_update| W
+
+  subgraph Providers["Providers & Integrations"]
+    C[Clerk Auth]
+    K[Knot API]
+    AI[K2 Think + Tavily]
+  end
+
+  subgraph Data["Data Layer"]
+    P[(PostgreSQL)]
+    R[(Redis pub/sub)]
+  end
+
+  W -->|Auth session| C
+  C -->|JWT / JWKS| A
+  K -->|Transaction webhook| A
+  A -->|Food scoring requests| AI
+  A --> P
+  A --> R
+  R -->|Realtime fanout| A
 ```
 
-### Required env vars
-
-| Var | Notes |
-|-----|-------|
-| `K2THINK_API_KEY` | Without it the scorer falls back to a keyword heuristic so the demo still works offline. |
-| `TAVILY_API_KEY` | Optional but recommended for branded or ambiguous products that benefit from real-time lookup. |
-| `DATABASE_URL` | Required. Use your Supabase Postgres connection string with `sslmode=require`. |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` / `CLERK_SECRET_KEY` / `CLERK_JWKS_URL` | Required for real auth. |
-| `KNOT_CLIENT_ID` / `KNOT_SECRET` / `KNOT_WEBHOOK_SECRET` | Sandbox creds. Without them, `POST /patient/knot/session` returns a stub and the demo uses manual food entry. |
-| `REDIS_URL` | Optional. If empty, realtime websocket fanout is disabled but core scoring/storage still works. |
-
-### Supabase notes
-
-- In Supabase dashboard, copy your Postgres connection string and convert prefix to `postgresql+psycopg://`.
-- Keep `?sslmode=require` in the URL.
-- Run app migrations against Supabase by starting API once (`alembic upgrade head` runs on startup).
-
-### Role assignment
-
-Set a user's `public_metadata.role` in Clerk to `"patient"` or `"insurer"` (via Clerk
-Dashboard, or the backend SDK). The backend mirrors this into the `users` table on first
-API call.
-
-### Expose webhook + frontend via ngrok (demo day)
-
-```bash
-ngrok http 3000               # share this URL as the demo link
-# in another pane, for Knot webhooks:
-ngrok http 8000 --domain=...  # point Knot's dashboard webhook URL here + /webhook/knot
+## Project Structure
+```text
+api/
+  app/
+    routers/
+    scoring/
+    insurance/
+    realtime/
+  scripts/
+web/
+  app/
+  components/
+  lib/
+docker-compose.yml
+README.md
 ```
 
-### Knot sandbox local dev
+## Contributing
+Pull requests are welcome. For major changes, open an issue first so scope and direction stay aligned.
 
-- Transaction Link test login: `user_good_transactions` / `pass_good`
-- If Knot webhooks cannot reach your laptop yet, the frontend now triggers a backend sync immediately after successful Knot authentication.
-- For full webhook-based syncs, expose the API with ngrok and set Knot's webhook to `/webhook/knot` on the API service, or `/api/knot-webhook` on the Next.js app proxy.
-
-## Tests
-
+## Testing
 ```bash
 docker compose exec api pytest
 ```
 
-Covers: rolling-score math, ADA banding, premium multiplier, 835 schema.
-
-## Demo script
-
-1. `docker compose up --build` → wait for migrations.
-2. `docker compose exec api python -m scripts.seed_demo` → populate cohort.
-3. Open http://localhost:3000 → sign in as the **patient** user.
-4. `Link purchases via Knot` (or log a food manually via the form).
-5. Score gauge animates via WebSocket → premium card updates live.
-6. Switch to **insurer** account → cohort heatmap, MLR chart, projected savings, 835 log.
-7. Back to patient, add "Coke 12-pack" → watch score rise, premium adjust upward live.
-
-## Architecture
-
-```
-  [Clerk Auth]
-       |
-  [Next.js Frontend]  ← WebSocket →  [FastAPI + Socket.IO]
-                                          |
-                         +----------------+----------------+
-                         |                |                |
-                    [KnotAPI]     [K2 Think + Tavily]   [Rules engine]
-                                          |
-                                  [PostgreSQL]  [Redis pub/sub]
-```
-
-Scoring pipeline:
-1. Food event ingested (Knot webhook or manual POST).
-2. K2 Think agent scores each item with a Think → Act → Observe loop → `{score, glycemic_impact, reasoning}`.
-3. Rules engine recomputes rolling 7-day score (exp-decay weighted) + ADA risk band.
-4. Pricing engine writes an `insurance_credits` row + a mock 835 remittance JSON.
-5. Redis pub/sub → Socket.IO fans out to patient + insurer dashboards.
-
-## Roadmap (not built; pitch only)
-
+## Roadmap
 - Edge CV verification of consumption (smart-bin)
 - ZK proof of healthy compliance
-- Vector DB for nutrition-embedding generalization
+- Nutrition-embedding generalization
 - React Native mobile app
 - Real EDI 835 transmission to clearinghouses
+
+## License
+License not specified yet.
+
+## Acknowledgments
+- Clerk (auth)
+- Knot (transaction linking)
+- K2 Think + Tavily (AI reasoning and lookup)
+- FastAPI + Next.js ecosystem

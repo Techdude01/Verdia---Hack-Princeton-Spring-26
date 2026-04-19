@@ -34,7 +34,7 @@ LOW_FOODS = [
 
 
 def _clear_demo(db) -> None:
-    users = db.query(models.User).filter(models.User.email.like("demo-%@mcb.test")).all()
+    users = db.query(models.User).filter(models.User.email.like("demo-%@verdia.test")).all()
     for u in users:
         db.delete(u)
     db.commit()
@@ -48,7 +48,7 @@ def seed() -> None:
 
         insurer = models.User(
             clerk_user_id="demo-insurer",
-            email="demo-insurer@mcb.test",
+            email="demo-insurer@verdia.test",
             role="insurer",
             profile_json={"org": "Acme Health"},
             baseline_premium_cents=0,
@@ -65,7 +65,7 @@ def seed() -> None:
                 conditions.append("T2D")
             p = models.User(
                 clerk_user_id=f"demo-patient-{i:03d}",
-                email=f"demo-patient-{i:03d}@mcb.test",
+                email=f"demo-patient-{i:03d}@verdia.test",
                 role="patient",
                 profile_json={
                     "age": random.randint(28, 68),

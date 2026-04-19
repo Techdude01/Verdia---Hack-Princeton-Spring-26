@@ -15,13 +15,19 @@ from app.config import get_settings
 
 log = logging.getLogger(__name__)
 _client: Optional[redis.Redis] = None
+_disabled: bool = False
 
 
 def get_redis() -> Optional[redis.Redis]:
-    global _client
+    global _client, _disabled
+    if _disabled:
+        return None
     if _client is None:
         try:
             settings = get_settings()
+            if not (settings.REDIS_URL or "").strip():
+                _disabled = True
+                return None
             _client = redis.from_url(settings.REDIS_URL, decode_responses=True)
             _client.ping()
         except Exception as e:

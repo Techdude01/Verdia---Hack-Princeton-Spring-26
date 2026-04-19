@@ -9,6 +9,8 @@ Real actuarial tables would replace these for production.
 """
 from __future__ import annotations
 
+import logging
+import math
 from dataclasses import dataclass, asdict
 
 from sqlalchemy import select, func
@@ -17,13 +19,17 @@ from sqlalchemy.orm import Session
 from app.db import models
 from app.scoring.rules import ada_band
 
+log = logging.getLogger(__name__)
+
 # Annual medical cost per member, by band (USD cents). Calibrated against
 # published CDC/ADA cost-of-diabetes ranges, not precise.
 ANNUAL_COST_BY_BAND = {
-    "normal": 550_000,      # $5,500
-    "prediabetic": 900_000,  # $9,000
-    "diabetic": 1_350_000,   # $13,500
+    "normal": 500_000,      # $5,000
+    "prediabetic": 600_000,  # $6,000
+    "diabetic": 850_000,     # $8,500
 }
+
+DEFAULT_BASELINE_A1C = 5.9
 
 
 @dataclass
@@ -31,10 +37,33 @@ class CohortProjection:
     member_count: int
     avg_rolling_score: float
     band_counts: dict
+    premium_revenue_cents: int
     baseline_claims_cents: int
     projected_claims_cents: int
     projected_savings_cents: int
+    net_margin_cents: int
     mlr_delta_pct: float
+
+
+def _baseline_a1c_for_user(user: models.User) -> float:
+    profile = user.profile_json if isinstance(user.profile_json, dict) else {}
+    raw_a1c = profile.get("baseline_A1C", DEFAULT_BASELINE_A1C)
+
+    if raw_a1c is None:
+        log.warning("User %s has null baseline_A1C; using default %.1f", user.id, DEFAULT_BASELINE_A1C)
+        return DEFAULT_BASELINE_A1C
+
+    try:
+        a1c = float(raw_a1c)
+    except (TypeError, ValueError):
+        log.warning("User %s has invalid baseline_A1C=%r; using default %.1f", user.id, raw_a1c, DEFAULT_BASELINE_A1C)
+        return DEFAULT_BASELINE_A1C
+
+    if not math.isfinite(a1c) or a1c <= 0:
+        log.warning("User %s has non-finite/out-of-range baseline_A1C=%r; using default %.1f", user.id, raw_a1c, DEFAULT_BASELINE_A1C)
+        return DEFAULT_BASELINE_A1C
+
+    return a1c
 
 
 def project_cohort(db: Session) -> CohortProjection:
@@ -44,9 +73,11 @@ def project_cohort(db: Session) -> CohortProjection:
             member_count=0,
             avg_rolling_score=0.0,
             band_counts={"normal": 0, "prediabetic": 0, "diabetic": 0},
+            premium_revenue_cents=0,
             baseline_claims_cents=0,
             projected_claims_cents=0,
             projected_savings_cents=0,
+            net_margin_cents=0,
             mlr_delta_pct=0.0,
         )
 
@@ -76,7 +107,7 @@ def project_cohort(db: Session) -> CohortProjection:
     rolling_n = 0
 
     for p in patients:
-        a1c = float((p.profile_json or {}).get("baseline_A1C", 5.9))
+        a1c = _baseline_a1c_for_user(p)
         if a1c >= 6.5:
             baseline_band = "diabetic"
         elif a1c >= 5.7:
@@ -95,21 +126,24 @@ def project_cohort(db: Session) -> CohortProjection:
     projected_claims = sum(ANNUAL_COST_BY_BAND[b] * c for b, c in band_counts.items())
     savings = baseline_claims - projected_claims
 
-    # MLR delta (simplified): claims / premium dollars. With a notional $6K/yr
+    # MLR delta (simplified): claims / premium dollars. With a notional $9K/yr
     # premium per member, compute pct-point delta in MLR.
-    notional_premium_per_member = 600_000
+    notional_premium_per_member = 900_000
     total_premium = notional_premium_per_member * len(patients)
     baseline_mlr = baseline_claims / total_premium if total_premium else 0.0
     projected_mlr = projected_claims / total_premium if total_premium else 0.0
     mlr_delta_pct = (baseline_mlr - projected_mlr) * 100.0
+    net_margin = total_premium - projected_claims
 
     return CohortProjection(
         member_count=len(patients),
         avg_rolling_score=(rolling_sum / rolling_n) if rolling_n else 0.0,
         band_counts=band_counts,
+        premium_revenue_cents=total_premium,
         baseline_claims_cents=baseline_claims,
         projected_claims_cents=projected_claims,
         projected_savings_cents=savings,
+        net_margin_cents=net_margin,
         mlr_delta_pct=round(mlr_delta_pct, 2),
     )
 

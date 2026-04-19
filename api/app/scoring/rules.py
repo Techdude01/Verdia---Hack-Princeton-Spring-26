@@ -87,8 +87,14 @@ def ada_band(rolling_score: float, baseline_a1c: float) -> str:
     return "normal"
 
 
-def recompute_user_score(db: Session, user: models.User) -> RollingScoreResult:
-    """Read last-7-days food scores for user, compute rolling + band, persist."""
+def recompute_user_score(
+    db: Session, user: models.User, *, commit: bool = False
+) -> RollingScoreResult:
+    """Read last-7-days food scores for user, compute rolling + band, persist.
+
+    Flushes by default; pass `commit=True` to persist immediately. The pipeline
+    batches its writes into a single commit at the end of the request.
+    """
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     window_start = now - timedelta(days=ROLLING_WINDOW_DAYS)
 
@@ -114,7 +120,10 @@ def recompute_user_score(db: Session, user: models.User) -> RollingScoreResult:
             risk_band=band,
         )
     )
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     return RollingScoreResult(
         rolling_score=rolling,
         risk_band=band,
