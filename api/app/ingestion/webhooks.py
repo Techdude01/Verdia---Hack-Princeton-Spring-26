@@ -12,7 +12,6 @@ import hashlib
 import hmac
 import logging
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -20,6 +19,8 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import models
 from app.ingestion import knot_client
+from app.ingestion._normalize import parse_timestamp as _parse_timestamp
+from app.ingestion._normalize import to_cents as _to_cents
 
 log = logging.getLogger(__name__)
 settings = get_settings()
@@ -38,26 +39,6 @@ def verify_signature(body: bytes, signature_header: str | None) -> bool:
     ).hexdigest()
     got = signature_header.split("=", 1)[-1].strip()
     return hmac.compare_digest(expected, got)
-
-
-def _parse_timestamp(value: Any) -> datetime:
-    if isinstance(value, (int, float)):
-        return datetime.utcfromtimestamp(value)
-    if isinstance(value, str):
-        try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00")).replace(tzinfo=None)
-        except ValueError:
-            pass
-    return datetime.utcnow()
-
-
-def _to_cents(value: Any) -> int | None:
-    if value in (None, ""):
-        return None
-    try:
-        return int((Decimal(str(value)) * 100).quantize(Decimal("1")))
-    except (InvalidOperation, ValueError):
-        return None
 
 
 def _transaction_id(tx: dict[str, Any]) -> str | None:

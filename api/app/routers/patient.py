@@ -13,11 +13,36 @@ from app.auth.clerk import get_current_user, require_role
 from app.db import models
 from app.db.session import get_db
 from app.ingestion import knot_client, webhooks
+from app.ingestion._normalize import parse_timestamp, to_cents
+from app.ingestion.knot_errors import (
+    KnotAuthError,
+    KnotError,
+    KnotInvalidSessionError,
+    KnotMerchantUnsupportedError,
+    KnotRateLimitError,
+    KnotServerError,
+)
 from app.scoring import gemini, pipeline
 from app.scoring.gemini import NotFoodError
 from app.redis_client import get_redis
 
 router = APIRouter(prefix="/patient", tags=["patient"])
+
+_KNOT_ERROR_STATUS: dict[type[KnotError], int] = {
+    KnotInvalidSessionError: 409,
+    KnotMerchantUnsupportedError: 422,
+    KnotAuthError: 502,
+    KnotRateLimitError: 503,
+    KnotServerError: 502,
+}
+
+
+def _knot_http_exception(exc: KnotError) -> HTTPException:
+    status = _KNOT_ERROR_STATUS.get(type(exc), 502)
+    detail: dict[str, Any] = {"message": exc.message}
+    if exc.error_code:
+        detail["error_code"] = exc.error_code
+    return HTTPException(status_code=status, detail=detail)
 
 _PLACEHOLDER_ITEM_NAME = "Scoring photo…"
 
@@ -47,6 +72,10 @@ class UserProfileUpdate(BaseModel):
 class KnotSyncRequest(BaseModel):
     merchant_id: int
     merchant_name: str | None = None
+
+
+class KnotDisconnectRequest(BaseModel):
+    merchant_id: int
 
 
 @router.get("/me")
@@ -304,8 +333,8 @@ async def add_food_image(
 async def knot_session(user: models.User = Depends(require_role("patient"))) -> dict[str, Any]:
     try:
         return await knot_client.create_session(external_user_id=user.clerk_user_id)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Knot session failed: {e}")
+    except KnotError as exc:
+        raise _knot_http_exception(exc)
 
 
 @router.post("/knot/sync")
@@ -316,8 +345,8 @@ async def knot_sync(
 ) -> dict[str, Any]:
     try:
         result = await knot_client_sync(db, user, body.merchant_id, body.merchant_name)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Knot sync failed: {e}")
+    except KnotError as exc:
+        raise _knot_http_exception(exc)
 
     r = get_redis()
     summaries: list[dict[str, Any]] = []
@@ -357,3 +386,109 @@ async def knot_client_sync(
         merchant_id=merchant_id,
         merchant_name=merchant_name,
     )
+
+
+@router.post("/knot/disconnect")
+async def knot_disconnect(
+    body: KnotDisconnectRequest,
+    user: models.User = Depends(require_role("patient")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Clear a stuck Knot merchant link so the user can re-authenticate.
+
+    Calls Knot's POST /accounts/unlink to wipe their server-side state,
+    then marks our local KnotAccount as disconnected with a fresh cursor so
+    the next sync starts clean. Idempotent — succeeds even if no local
+    account row exists yet.
+    """
+    try:
+        result = await knot_client.disconnect_account(
+            external_user_id=user.clerk_user_id,
+            merchant_id=body.merchant_id,
+        )
+    except KnotError as exc:
+        raise _knot_http_exception(exc)
+
+    account = (
+        db.query(models.KnotAccount)
+        .filter(models.KnotAccount.user_id == user.id)
+        .filter(models.KnotAccount.merchant_id == body.merchant_id)
+        .first()
+    )
+    if account is not None:
+        account.connection_status = "disconnected"
+        account.sync_cursor = None
+        account.raw_json = {**(account.raw_json or {}), "disconnected_via": "patient_route"}
+        db.commit()
+
+    return {
+        "ok": True,
+        "merchant_id": body.merchant_id,
+        "knot": result,
+        "local_account_cleared": account is not None,
+    }
+
+
+@router.get("/knot/transactions/{transaction_id}")
+async def get_knot_transaction(
+    transaction_id: str,
+    user: models.User = Depends(require_role("patient")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return SKU-level details for one Knot transaction owned by the caller.
+
+    Authorization is enforced by checking that the caller has at least one
+    ingested FoodEvent referencing this transaction id (`source_ref` like
+    `knot:{transaction_id}:%`). Anyone else gets a 404 — we never reveal
+    whether the transaction exists in Knot but belongs to a different user.
+    """
+    owns_transaction = (
+        db.query(models.FoodEvent.id)
+        .filter(models.FoodEvent.user_id == user.id)
+        .filter(models.FoodEvent.source == "knot")
+        .filter(models.FoodEvent.source_ref.like(f"knot:{transaction_id}:%"))
+        .first()
+    )
+    if owns_transaction is None:
+        raise HTTPException(status_code=404, detail="Transaction not found for this user")
+
+    try:
+        raw = await knot_client.get_transaction_by_id(transaction_id)
+    except KnotError as exc:
+        raise _knot_http_exception(exc)
+    if not raw:
+        raise HTTPException(status_code=404, detail="Knot returned no transaction body")
+
+    merchant = raw.get("merchant") if isinstance(raw.get("merchant"), dict) else None
+    price = raw.get("price") if isinstance(raw.get("price"), dict) else {}
+    products_payload = raw.get("products") or raw.get("line_items") or []
+
+    products: list[dict[str, Any]] = []
+    for product in products_payload:
+        if not isinstance(product, dict):
+            continue
+        product_price = product.get("price") if isinstance(product.get("price"), dict) else {}
+        products.append({
+            "sku": product.get("sku") or product.get("external_id"),
+            "name": product.get("name") or product.get("description") or "Unknown item",
+            "description": product.get("description"),
+            "quantity": product.get("quantity"),
+            "unit_price_cents": to_cents(product_price.get("unit_price")),
+            "total_cents": to_cents(product_price.get("total")),
+            "image_url": product.get("image_url"),
+        })
+
+    occurred_at = parse_timestamp(raw.get("datetime") or raw.get("date") or raw.get("timestamp"))
+
+    return {
+        "transaction_id": raw.get("id") or transaction_id,
+        "external_id": raw.get("external_id"),
+        "merchant": merchant,
+        "occurred_at": occurred_at.isoformat(),
+        "order_status": raw.get("order_status"),
+        "total_cents": to_cents(price.get("total") or raw.get("amount")),
+        "subtotal_cents": to_cents(price.get("sub_total")),
+        "currency": price.get("currency"),
+        "url": raw.get("url"),
+        "products": products,
+    }

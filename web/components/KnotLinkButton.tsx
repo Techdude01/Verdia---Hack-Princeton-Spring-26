@@ -1,10 +1,15 @@
 "use client";
 
-import { useState } from "react";
 import { motion } from "framer-motion";
-import { Link2 } from "lucide-react";
+import { Link2, RotateCcw } from "lucide-react";
+import { useState } from "react";
 
 import { useApi } from "@/lib/api";
+
+const RESETTABLE_MERCHANTS: { id: number; name: string }[] = [
+  { id: 19, name: "DoorDash" },
+  { id: 36, name: "Uber Eats" },
+];
 
 type KnotSessionResponse = {
   stub?: boolean;
@@ -21,7 +26,7 @@ type KnotInstance = {
     environment: "development" | "production";
     entryPoint?: string;
     merchantIds?: number[];
-    useCategories?: boolean;
+    // useCategories?: boolean;
     useSearch?: boolean;
     metadata?: Record<string, string>;
     onSuccess?: (details: unknown) => void;
@@ -87,6 +92,24 @@ function describeKnotError(errorCode: unknown, errorDescription: unknown): strin
 export function KnotLinkButton() {
   const { request } = useApi();
   const [loading, setLoading] = useState(false);
+  const [resettingId, setResettingId] = useState<number | null>(null);
+  const [resetMessage, setResetMessage] = useState<string | null>(null);
+
+  async function handleReset(merchantId: number, merchantName: string) {
+    setResettingId(merchantId);
+    setResetMessage(null);
+    try {
+      await request("/patient/knot/disconnect", {
+        method: "POST",
+        body: JSON.stringify({ merchant_id: merchantId }),
+      });
+      setResetMessage(`${merchantName} disconnected. Click "Link Purchases" to reconnect.`);
+    } catch (e: any) {
+      setResetMessage(`Could not reset ${merchantName}: ${e?.message || e}`);
+    } finally {
+      setResettingId(null);
+    }
+  }
 
   async function link() {
     setLoading(true);
@@ -115,7 +138,7 @@ export function KnotLinkButton() {
         environment,
         entryPoint: "patient_dashboard",
         merchantIds: DEFAULT_TRANSACTION_LINK_MERCHANT_IDS,
-        useCategories: true,
+        // useCategories: true,
         useSearch: true,
         metadata: { source: "patient_dashboard" },
         onSuccess: (details) => {
@@ -212,6 +235,31 @@ export function KnotLinkButton() {
         <div className="text-xs text-[rgb(71,85,105)]">
           Less manual logging, more automatic updates.
         </div>
+      </div>
+
+      <div className="relative mt-4 border-t border-[rgba(14,116,144,0.14)] pt-3">
+        <div className="text-[0.65rem] uppercase tracking-[0.16em] text-[rgb(71,85,105)]">
+          Stuck on &quot;Card not added&quot;? Reset a merchant
+        </div>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {RESETTABLE_MERCHANTS.map((merchant) => {
+            const isResetting = resettingId === merchant.id;
+            return (
+              <button
+                key={merchant.id}
+                onClick={() => handleReset(merchant.id, merchant.name)}
+                disabled={isResetting}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(14,116,144,0.25)] bg-white/70 px-3 py-1 text-xs font-medium text-[rgb(14,116,144)] transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <RotateCcw size={12} />
+                {isResetting ? `Resetting ${merchant.name}…` : `Reset ${merchant.name}`}
+              </button>
+            );
+          })}
+        </div>
+        {resetMessage ? (
+          <div className="mt-2 text-xs text-[rgb(51,65,85)]">{resetMessage}</div>
+        ) : null}
       </div>
 
     </motion.div>
