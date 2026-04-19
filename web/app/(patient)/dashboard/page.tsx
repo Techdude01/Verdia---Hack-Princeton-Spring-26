@@ -6,6 +6,7 @@ import { useSocket } from "@/lib/socket";
 import {
   cnRiskFromBand,
   formatCurrency,
+  formatTimestamp,
   PatientDashboardResponse,
   PatientTrendResponse,
   toChartSeries,
@@ -264,7 +265,7 @@ export default function PatientDashboard() {
                 </div>
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
                   <ManualFoodForm onAddedAction={loadDashboard} />
-                  <KnotLinkButton />
+                  <KnotLinkButton onLinkedAction={loadDashboard} />
                 </div>
               </div>
             </section>
@@ -325,6 +326,44 @@ export default function PatientDashboard() {
                     </AnimatePresence>
                   </div>
                 </div>
+
+                {state.dashboard.knot.connected ? (
+                  <div className="glass-card chart-card mt-4">
+                    <div className="toolbar-row">
+                      <div>
+                        <div className="card-label">Merchant transactions</div>
+                        <div className="card-copy">
+                          Past 7 days from {state.dashboard.knot.merchant_name ?? "your connected merchant"}.
+                        </div>
+                      </div>
+                    </div>
+                    {state.dashboard.knot.recent_transactions.length ? (
+                      <div className="space-y-3">
+                        {state.dashboard.knot.recent_transactions.map((tx) => (
+                          <div key={tx.source_ref ?? tx.id} className="rounded-2xl border border-border-subtle bg-paper-muted p-3">
+                            <div className="flex items-start justify-between gap-3">
+                              <div>
+                                <div className="font-medium text-ink-strong">{tx.item_name}</div>
+                                <div className="card-copy">
+                                  Qty {tx.quantity}
+                                  {tx.transaction_id != null ? ` · Tx ${tx.transaction_id}` : ""}
+                                </div>
+                              </div>
+                              <div className="text-right">
+                                <div className="font-semibold text-ink-strong">
+                                  {tx.unit_price_cents != null ? formatCurrency(tx.unit_price_cents) : "--"}
+                                </div>
+                                <div className="card-copy">{formatTimestamp(tx.occurred_at)}</div>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="card-copy">No synced merchant transactions in the past 7 days.</div>
+                    )}
+                  </div>
+                ) : null}
               </aside>
             </section>
 

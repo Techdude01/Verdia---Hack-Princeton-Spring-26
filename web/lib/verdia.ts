@@ -10,7 +10,24 @@ export type PatientDashboardResponse = {
   };
   rolling: { score: number; risk_band: string; computed_at: string | null };
   premium: { baseline_cents: number; adjusted_cents: number; credit_cents: number };
+  knot: {
+    connected: boolean;
+    merchant_id: number | null;
+    merchant_name: string | null;
+    recent_transactions: MerchantTransaction[];
+  };
   events: FoodEvent[];
+};
+
+export type MerchantTransaction = {
+  id: number;
+  source_ref?: string | null;
+  item_name: string;
+  merchant?: string | null;
+  quantity: number;
+  unit_price_cents?: number | null;
+  occurred_at: string;
+  transaction_id?: string | number | null;
 };
 
 export type PatientTrendResponse = {
