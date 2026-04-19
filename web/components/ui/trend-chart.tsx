@@ -47,6 +47,9 @@ export function TrendChart({
             axisLine={false}
             tickLine={false}
             tick={{ fill: "var(--color-ink-muted)", fontSize: 12 }}
+            interval="preserveStartEnd"
+            minTickGap={48}
+            tickMargin={8}
           />
           <YAxis
             hide={compact}

@@ -6,7 +6,6 @@ import { useSocket } from "@/lib/socket";
 import {
   cnRiskFromBand,
   formatCurrency,
-  formatTimestamp,
   PatientDashboardResponse,
   PatientTrendResponse,
   toChartSeries,
@@ -43,6 +42,11 @@ type ScoreUpdatePayload = {
 
 const FILTERS = ["All", "High Impact", "Low Impact", "Recent"] as const;
 const TREND_REFETCH_INTERVAL_MS = 1500;
+const TREND_RANGES = [
+  { label: "7D", days: 7 },
+  { label: "30D", days: 30 },
+] as const;
+type TrendRangeDays = (typeof TREND_RANGES)[number]["days"];
 
 export default function PatientDashboard() {
   const { request } = useApi();
@@ -50,6 +54,7 @@ export default function PatientDashboard() {
   const [state, setState] = useState<DashboardState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("All");
+  const [trendRange, setTrendRange] = useState<TrendRangeDays>(7);
   const [visibleCount, setVisibleCount] = useState(6);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
@@ -108,8 +113,10 @@ export default function PatientDashboard() {
             credit_cents: payload.premium.credit_cents,
           };
         }
-        if (payload.event_id != null && payload.food_score) {
-          dashboard.events = dashboard.events.map((event) =>
+        const patchScored = <T extends { id: number; score?: number | null; glycemic_impact?: string | null; reasoning?: string | null; model?: string | null; scoring_status?: string | null }>(
+          list: T[],
+        ): T[] =>
+          list.map((event) =>
             event.id === payload.event_id
               ? {
                   ...event,
@@ -121,8 +128,10 @@ export default function PatientDashboard() {
                 }
               : event,
           );
-        } else if (payload.event_id != null && payload.scoring_status) {
-          dashboard.events = dashboard.events.map((event) =>
+        const patchStatus = <T extends { id: number; scoring_status?: string | null; reasoning?: string | null }>(
+          list: T[],
+        ): T[] =>
+          list.map((event) =>
             event.id === payload.event_id
               ? {
                   ...event,
@@ -134,6 +143,22 @@ export default function PatientDashboard() {
                 }
               : event,
           );
+        if (payload.event_id != null && payload.food_score) {
+          dashboard.events = patchScored(dashboard.events);
+          dashboard.knot = {
+            ...dashboard.knot,
+            recent_transactions: patchScored(dashboard.knot.recent_transactions).filter(
+              (tx) => tx.scoring_status !== "failed",
+            ),
+          };
+        } else if (payload.event_id != null && payload.scoring_status) {
+          dashboard.events = patchStatus(dashboard.events);
+          dashboard.knot = {
+            ...dashboard.knot,
+            recent_transactions: patchStatus(dashboard.knot.recent_transactions).filter(
+              (tx) => tx.scoring_status !== "failed",
+            ),
+          };
         }
         return { ...current, dashboard };
       });
@@ -170,19 +195,24 @@ export default function PatientDashboard() {
 
   useEffect(() => {
     if (!state) return;
-    const hasInFlightScoring = state.dashboard.events.some(
-      (event) => event.scoring_status === "pending" || event.scoring_status === "scoring",
-    );
+    const isPending = (status?: string | null) =>
+      status === "pending" || status === "scoring";
+    const hasInFlightScoring =
+      state.dashboard.events.some((event) => isPending(event.scoring_status)) ||
+      state.dashboard.knot.recent_transactions.some((tx) => isPending(tx.scoring_status));
     if (!hasInFlightScoring) return;
 
     const interval = window.setInterval(() => {
       void loadDashboard();
-    }, 3000);
+    }, 4000);
 
     return () => window.clearInterval(interval);
   }, [loadDashboard, state]);
 
-  const scoreSeries = useMemo(() => toChartSeries(state?.trends.scores ?? []), [state]);
+  const scoreSeries = useMemo(
+    () => toChartSeries(state?.trends.scores ?? [], { days: trendRange }),
+    [state, trendRange],
+  );
   const trendDelta = useMemo(() => {
     if (scoreSeries.length < 2) return 0;
     return scoreSeries[scoreSeries.length - 1].score - scoreSeries[0].score;
@@ -301,10 +331,23 @@ export default function PatientDashboard() {
                 <div className="glass-card chart-card">
                   <div className="toolbar-row">
                     <div>
-                      <div className="card-label">7-day score trend</div>
+                      <div className="card-label">Score trend</div>
                       <div className="card-copy">Rolling score movement from verified purchase behavior.</div>
                     </div>
-                    <div className="card-copy">30D window</div>
+                    <div className="segmented-filter" role="tablist" aria-label="Trend range">
+                      {TREND_RANGES.map((range) => (
+                        <button
+                          key={range.days}
+                          type="button"
+                          className="segmented-filter__button"
+                          data-active={range.days === trendRange}
+                          onClick={() => setTrendRange(range.days)}
+                          aria-pressed={range.days === trendRange}
+                        >
+                          {range.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                   <TrendChart data={scoreSeries} dataKey="score" risk={cnRiskFromBand(state.dashboard.rolling.risk_band)} />
                 </div>
@@ -327,40 +370,30 @@ export default function PatientDashboard() {
                   </div>
                 </div>
 
-                {state.dashboard.knot.connected ? (
+                {state.dashboard.knot.connected ||
+                state.dashboard.knot.recent_transactions.length ? (
                   <div className="glass-card chart-card mt-4">
                     <div className="toolbar-row">
                       <div>
                         <div className="card-label">Merchant transactions</div>
                         <div className="card-copy">
-                          Past 7 days from {state.dashboard.knot.merchant_name ?? "your connected merchant"}.
+                          Last 10 scored food purchases from{" "}
+                          {state.dashboard.knot.merchant_name ?? "your connected merchant"}.
                         </div>
                       </div>
                     </div>
                     {state.dashboard.knot.recent_transactions.length ? (
-                      <div className="space-y-3">
-                        {state.dashboard.knot.recent_transactions.map((tx) => (
-                          <div key={tx.source_ref ?? tx.id} className="rounded-2xl border border-border-subtle bg-paper-muted p-3">
-                            <div className="flex items-start justify-between gap-3">
-                              <div>
-                                <div className="font-medium text-ink-strong">{tx.item_name}</div>
-                                <div className="card-copy">
-                                  Qty {tx.quantity}
-                                  {tx.transaction_id != null ? ` · Tx ${tx.transaction_id}` : ""}
-                                </div>
-                              </div>
-                              <div className="text-right">
-                                <div className="font-semibold text-ink-strong">
-                                  {tx.unit_price_cents != null ? formatCurrency(tx.unit_price_cents) : "--"}
-                                </div>
-                                <div className="card-copy">{formatTimestamp(tx.occurred_at)}</div>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
+                      <div className="event-feed event-feed--scroll" role="feed">
+                        <AnimatePresence>
+                          {state.dashboard.knot.recent_transactions.map((tx) => (
+                            <EventCard key={tx.id} event={tx} />
+                          ))}
+                        </AnimatePresence>
                       </div>
                     ) : (
-                      <div className="card-copy">No synced merchant transactions in the past 7 days.</div>
+                      <div className="card-copy">
+                        Scoring purchases now. Food items will appear here as K2 classifies them.
+                      </div>
                     )}
                   </div>
                 ) : null}
@@ -372,7 +405,7 @@ export default function PatientDashboard() {
                 <div className="toolbar-row">
                   <div className="section-heading">
                     <div className="card-label">Food event history</div>
-                    <h2 className="section-title">Purchase impact timeline</h2>
+                    <h2 className="section-title section-title--compact">Purchase impact timeline</h2>
                   </div>
                   <div className="segmented-filter">
                     {FILTERS.map((item) => (

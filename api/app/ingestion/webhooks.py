@@ -246,7 +246,12 @@ def ingest_transactions(
                     unit_price_cents=_to_cents(
                         price.get("unit_price") or price.get("total") or product.get("price")
                     ),
-                    raw_json={"transaction": tx, "product": product, "merchant": merchant},
+                    raw_json={
+                        "transaction": tx,
+                        "product": product,
+                        "merchant": merchant,
+                        "scoring_status": "pending",
+                    },
                 )
         else:
             price = tx.get("price") or {}
@@ -256,7 +261,11 @@ def ingest_transactions(
                 item_name=(tx.get("description") or tx.get("merchant_name") or "Purchase"),
                 quantity=1.0,
                 unit_price_cents=_to_cents(price.get("total") or tx.get("amount")),
-                raw_json={"transaction": tx, "merchant": merchant},
+                raw_json={
+                    "transaction": tx,
+                    "merchant": merchant,
+                    "scoring_status": "pending",
+                },
             )
 
         stale_refs = set(existing_by_ref) - seen_refs

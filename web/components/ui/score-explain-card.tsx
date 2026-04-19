@@ -1,9 +1,10 @@
 import { motion } from "framer-motion";
 
-import { buildContributionFactors, type FoodEvent } from "@/lib/verdia";
+import { buildContributionSummary, formatTimestamp, type FoodEvent } from "@/lib/verdia";
 
 export function ScoreExplainCard({ events }: { events: FoodEvent[] }) {
-  const factors = buildContributionFactors(events);
+  const { factors, eventCount, rollingScore } = buildContributionSummary(events);
+  const roundedRolling = Math.round(rollingScore * 10) / 10;
 
   return (
     <motion.div
@@ -14,12 +15,12 @@ export function ScoreExplainCard({ events }: { events: FoodEvent[] }) {
     >
       <div className="pointer-events-none absolute -left-10 -top-10 h-24 w-24 rounded-full bg-[rgba(14,116,144,0.12)] blur-2xl" />
       <div>
-        <div className="card-label">Why did my score change?</div>
-        <div className="card-copy">
+        <h3 className="explain-title">Why did my score change?</h3>
+        <p className="explain-copy">
           Top contributors to your 7-day rolling score, weighted by recency
-          (~3-day half-life) and how far each item pulled away from the 50-point
-          neutral baseline.
-        </div>
+          (~3-day half-life) and how far each item pulled away from the
+          50-point neutral baseline.
+        </p>
       </div>
       {factors.length === 0 ? (
         <div className="card-copy mt-3 italic text-[var(--color-ink-muted)]">
@@ -27,29 +28,55 @@ export function ScoreExplainCard({ events }: { events: FoodEvent[] }) {
           a photo to see what is moving your score.
         </div>
       ) : (
-        <div className="event-feed">
-          {factors.map((factor, index) => {
-            const pushesUp = factor.share > 0;
-            return (
-              <div key={`${factor.label}-${index}`} className="factor-row">
-                <span>{factor.icon}</span>
-                <div>
-                  <div className="font-medium text-ink">{factor.label}</div>
-                  <div className="card-label">
-                    {pushesUp ? "Raised" : "Lowered"} risk · score {factor.score}
+        <>
+          <div className="event-feed">
+            {factors.map((factor, index) => {
+              const pushesUp = factor.share > 0;
+              const sourceLabel =
+                factor.source === "knot"
+                  ? factor.merchant ?? "Linked merchant"
+                  : factor.source === "image"
+                    ? "Photo upload"
+                    : factor.merchant ?? "Manual entry";
+              return (
+                <div key={`${factor.label}-${index}`} className="factor-row">
+                  <span className="factor-icon" aria-hidden>
+                    {factor.icon}
+                  </span>
+                  <div>
+                    <div className="factor-label">{factor.label}</div>
+                    <div className="factor-meta">
+                      {pushesUp ? "Raised" : "Lowered"} risk
+                      <span className="factor-meta__dot" aria-hidden>
+                        ·
+                      </span>
+                      Score {factor.score}
+                      <span className="factor-meta__dot" aria-hidden>
+                        ·
+                      </span>
+                      {sourceLabel}
+                      <span className="factor-meta__dot" aria-hidden>
+                        ·
+                      </span>
+                      {formatTimestamp(factor.occurredAt)}
+                    </div>
+                    <div className="factor-bar" data-direction={pushesUp ? "up" : "down"}>
+                      <span style={{ width: `${factor.weight}%` }} />
+                    </div>
                   </div>
-                  <div className="factor-bar" data-direction={pushesUp ? "up" : "down"}>
-                    <span style={{ width: `${factor.weight}%` }} />
-                  </div>
+                  <span className="factor-share" data-direction={pushesUp ? "up" : "down"}>
+                    {pushesUp ? "+" : "−"}
+                    {factor.weight}%
+                  </span>
                 </div>
-                <span className="card-label">
-                  {pushesUp ? "+" : "−"}
-                  {factor.weight}%
-                </span>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+          <div className="card-copy mt-3 text-[var(--color-ink-muted)]">
+            Reducer: <strong>Σ(wᵢ · sᵢ) / Σ wᵢ = {roundedRolling}</strong> across{" "}
+            {eventCount} scored event{eventCount === 1 ? "" : "s"} in the last 7 days.
+          </div>
+        </>
       )}
     </motion.div>
   );

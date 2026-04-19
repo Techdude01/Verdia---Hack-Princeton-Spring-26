@@ -323,6 +323,76 @@ def _mark_event_failed(
     )
 
 
+async def score_knot_events_in_background(
+    event_ids: list[int],
+    user_id: int,
+) -> None:
+    """Score a batch of freshly-ingested Knot events one at a time.
+
+    Runs after the HTTP response has flushed so the SDK callback can return
+    fast. Each event goes through `process_food_event_async` (which respects
+    the K2 semaphore for upstream throttling). Successful scores publish via
+    Socket.IO; non-food items are marked failed so the dashboard can drop
+    them. Pipeline errors fall back to the heuristic scorer rather than
+    leaving the event stuck in "scoring".
+    """
+    from app.db.session import SessionLocal
+    from app.redis_client import get_redis
+
+    redis_client = get_redis()
+    for event_id in event_ids:
+        db: Session = SessionLocal()
+        try:
+            event = db.get(models.FoodEvent, event_id)
+            if event is None:
+                continue
+            raw = dict(event.raw_json or {})
+            raw["scoring_status"] = "scoring"
+            event.raw_json = raw
+            db.commit()
+            db.refresh(event)
+            try:
+                summary = await process_food_event_async(db, event)
+            except gemini_mod.NotFoodError as exc:
+                _mark_event_failed(db, event, user_id, str(exc))
+                continue
+            except Exception as exc:
+                log.exception("Knot scoring failed for event %s: %s", event_id, exc)
+                try:
+                    db.rollback()
+                except Exception:
+                    log.exception("Rollback failed for event %s", event_id)
+                fallback_name = event.item_name
+                try:
+                    fallback_result = gemini_mod.score_food_heuristic(fallback_name)
+                    summary = _persist_score_and_aggregates(db, event, fallback_result)
+                    raw = dict(event.raw_json or {})
+                    raw["scoring_status"] = "scored"
+                    raw["scoring_fallback"] = "heuristic_after_pipeline_error"
+                    raw["scoring_fallback_reason"] = f"{type(exc).__name__}: {exc}"
+                    event.raw_json = raw
+                    db.commit()
+                except gemini_mod.NotFoodError:
+                    _mark_event_failed(db, event, user_id, str(exc))
+                    continue
+                except Exception as recover_exc:
+                    log.exception(
+                        "Heuristic recovery failed for Knot event %s: %s",
+                        event_id,
+                        recover_exc,
+                    )
+                    _mark_event_failed(db, event, user_id, f"scoring pipeline error: {exc}")
+                    continue
+            raw = dict(event.raw_json or {})
+            raw["scoring_status"] = "scored"
+            event.raw_json = raw
+            db.commit()
+            if redis_client is not None:
+                publish_score_update(redis_client, user_id, summary)
+        finally:
+            db.close()
+
+
 async def process_image_event_in_background(
     event_id: int,
     user_id: int,

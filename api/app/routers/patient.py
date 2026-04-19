@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, File, Form, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import desc
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.auth.clerk import get_current_user, require_role
 from app.db import models
@@ -120,10 +120,15 @@ def dashboard(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     week_ago = datetime.utcnow() - timedelta(days=7)
+    # Surface the most recently active Knot link regardless of connection
+    # status. The "Reset DoorDash" flow flips status to "disconnected" but
+    # leaves the synced FoodEvents in place — gating the panel on
+    # connection_status would hide thousands of already-ingested rows the
+    # user can still analyze. The connected/disconnected state is reported
+    # separately so the UI can prompt to re-link if needed.
     latest_knot_account = (
         db.query(models.KnotAccount)
         .filter(models.KnotAccount.user_id == user.id)
-        .filter(models.KnotAccount.connection_status == "connected")
         .order_by(desc(models.KnotAccount.last_synced_at), desc(models.KnotAccount.linked_at))
         .first()
     )
@@ -139,20 +144,29 @@ def dashboard(
         .order_by(desc(models.InsuranceCredit.created_at))
         .first()
     )
-    recent_events = (
+    # Pull every food event from the last 30 days so the timeline and the
+    # score-explain card both see the full picture. Manual entries surface
+    # even while they're still "Scoring…" because the user submitted them;
+    # Knot rows only join the timeline once K2 has classified them as food.
+    timeline_window_start = datetime.utcnow() - timedelta(days=30)
+    recent_events_raw = (
         db.query(models.FoodEvent)
+        .options(joinedload(models.FoodEvent.score))
         .filter(models.FoodEvent.user_id == user.id)
+        .filter(models.FoodEvent.occurred_at >= timeline_window_start)
         .order_by(desc(models.FoodEvent.occurred_at))
-        .limit(20)
+        .limit(500)
         .all()
     )
-    event_payload = []
-    for e in recent_events:
+    event_payload: list[dict[str, Any]] = []
+    for e in recent_events_raw:
         score = e.score
         raw = e.raw_json if isinstance(e.raw_json, dict) else {}
         scoring_status = raw.get("scoring_status")
         if scoring_status is None:
             scoring_status = "scored" if score else "pending"
+        if e.source == "knot" and scoring_status != "scored":
+            continue
         event_payload.append({
             "id": e.id,
             "item_name": e.item_name,
@@ -171,21 +185,33 @@ def dashboard(
     if latest_knot_account is not None:
         merchant_events_query = (
             db.query(models.FoodEvent)
+            .options(joinedload(models.FoodEvent.score))
             .filter(models.FoodEvent.user_id == user.id)
             .filter(models.FoodEvent.source == "knot")
-            .filter(models.FoodEvent.occurred_at >= week_ago)
         )
         if latest_knot_account.merchant_name:
             merchant_events_query = merchant_events_query.filter(
                 models.FoodEvent.merchant == latest_knot_account.merchant_name
             )
-        merchant_events = merchant_events_query.order_by(desc(models.FoodEvent.occurred_at)).limit(25).all()
+        # Only surface Knot rows the K2 worker has already finished scoring.
+        # Pending and non-food rows stay hidden so the panel never flickers
+        # placeholder cards. Cap at the 10 most recent scored items.
+        merchant_events = (
+            merchant_events_query.join(models.FoodScore)
+            .order_by(desc(models.FoodEvent.occurred_at))
+            .limit(10)
+            .all()
+        )
         for event in merchant_events:
             raw_json = event.raw_json if isinstance(event.raw_json, dict) else {}
+            score = event.score
+            if score is None:
+                continue
             transaction = raw_json.get("transaction") if isinstance(raw_json.get("transaction"), dict) else {}
             merchant_transactions_payload.append(
                 {
                     "id": event.id,
+                    "source": "knot",
                     "source_ref": event.source_ref,
                     "item_name": event.item_name,
                     "merchant": event.merchant,
@@ -193,6 +219,11 @@ def dashboard(
                     "unit_price_cents": event.unit_price_cents,
                     "occurred_at": event.occurred_at.isoformat(),
                     "transaction_id": transaction.get("id") or transaction.get("external_id"),
+                    "score": score.gemini_risk_score,
+                    "glycemic_impact": score.glycemic_impact,
+                    "reasoning": score.reasoning,
+                    "model": score.model_version,
+                    "scoring_status": "scored",
                 }
             )
 
@@ -214,7 +245,13 @@ def dashboard(
             "credit_cents": latest_credit.credit_cents if latest_credit else 0,
         },
         "knot": {
-            "connected": latest_knot_account is not None,
+            "connected": (
+                latest_knot_account is not None
+                and latest_knot_account.connection_status == "connected"
+            ),
+            "connection_status": (
+                latest_knot_account.connection_status if latest_knot_account else None
+            ),
             "merchant_id": latest_knot_account.merchant_id if latest_knot_account else None,
             "merchant_name": latest_knot_account.merchant_name if latest_knot_account else None,
             "recent_transactions": merchant_transactions_payload,
@@ -386,23 +423,36 @@ async def knot_sync(
     user: models.User = Depends(require_role("patient")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    """Pull merchant transactions, then schedule K2 scoring as a detached task.
+
+    Returns immediately after ingestion. We use `asyncio.create_task` rather
+    than FastAPI `BackgroundTasks` so the scoring loop runs detached from the
+    request lifecycle — otherwise uvicorn's graceful-reload waits for the
+    long K2 loop to drain, which makes the dev server appear hung.
+
+    The K2 semaphore in the gemini module throttles concurrent scoring calls.
+    The scoring worker scores events one at a time and publishes each result
+    over Socket.IO, so the dashboard fills in live.
+    """
+    import asyncio
+
     try:
         result = await knot_client_sync(db, user, body.merchant_id, body.merchant_name)
     except KnotError as exc:
         raise _knot_http_exception(exc)
 
-    r = get_redis()
-    summaries: list[dict[str, Any]] = []
-    for event in result["events"]:
-        try:
-            summary = await pipeline.process_food_event_async(db, event)
-        except NotFoodError as exc:
-            log_msg = f"Skipping non-food Knot item '{event.item_name}': {exc}"
-            summaries.append({"event_id": event.id, "skipped": True, "reason": log_msg})
-            continue
-        summaries.append(summary)
-        if r is not None:
-            pipeline.publish_score_update(r, user.id, summary)
+    new_event_ids = [event.id for event in result["events"]]
+    if new_event_ids:
+        # Cap to the most recent N to keep K2 spend predictable per sync.
+        scoring_batch = new_event_ids[:60]
+        asyncio.create_task(
+            pipeline.score_knot_events_in_background(
+                event_ids=scoring_batch,
+                user_id=user.id,
+            )
+        )
+    else:
+        scoring_batch = []
 
     account = result["account"]
     return {
@@ -411,9 +461,9 @@ async def knot_sync(
         "merchant_name": account.merchant_name,
         "connection_status": account.connection_status,
         "transactions": result["transactions"],
-        "events": len(result["events"]),
+        "events": len(new_event_ids),
         "pages": result["pages"],
-        "summaries": summaries,
+        "scoring_scheduled": len(scoring_batch),
     }
 
 

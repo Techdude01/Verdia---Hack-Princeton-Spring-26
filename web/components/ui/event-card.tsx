@@ -6,16 +6,7 @@ import { motion } from "framer-motion";
 
 import type { FoodEvent } from "@/lib/verdia";
 import { deltaFromScore, formatTimestamp, riskFromScore } from "@/lib/verdia";
-
-function merchantInitials(value?: string | null) {
-  if (!value) return "MC";
-  return value
-    .split(" ")
-    .map((part) => part.charAt(0))
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
-}
+import { MerchantLogo } from "@/components/ui/merchant-logo";
 
 export function EventCard({ event }: { event: FoodEvent }) {
   const [open, setOpen] = useState(false);
@@ -36,7 +27,7 @@ export function EventCard({ event }: { event: FoodEvent }) {
       data-pending={isScoringPending || undefined}
     >
       <div className="event-card__head">
-        <div className="merchant-badge">{merchantInitials(event.merchant)}</div>
+        <MerchantLogo merchant={event.merchant} />
         <div>
           <div className="font-semibold text-ink">{event.item_name}</div>
           <div className="card-copy">

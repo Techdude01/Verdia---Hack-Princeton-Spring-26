@@ -12,6 +12,7 @@ export type PatientDashboardResponse = {
   premium: { baseline_cents: number; adjusted_cents: number; credit_cents: number };
   knot: {
     connected: boolean;
+    connection_status?: string | null;
     merchant_id: number | null;
     merchant_name: string | null;
     recent_transactions: MerchantTransaction[];
@@ -19,14 +20,9 @@ export type PatientDashboardResponse = {
   events: FoodEvent[];
 };
 
-export type MerchantTransaction = {
-  id: number;
+export type MerchantTransaction = FoodEvent & {
   source_ref?: string | null;
-  item_name: string;
-  merchant?: string | null;
-  quantity: number;
   unit_price_cents?: number | null;
-  occurred_at: string;
   transaction_id?: string | number | null;
 };
 
@@ -169,8 +165,20 @@ export function formatCurrency(cents: number, opts: { sign?: boolean } = {}) {
   })}`;
 }
 
+/**
+ * Backend serializes naive UTC datetimes via `.isoformat()`, which produces
+ * strings like `"2026-04-19T15:30:00.123456"` with no timezone designator.
+ * JS engines parse those as local time, which shifts samples across the
+ * calendar boundary in some timezones. Force UTC interpretation so date /
+ * time formatters and day-key checks all agree.
+ */
+function parseInstant(value: string): Date {
+  const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/.test(value);
+  return new Date(hasTimezone ? value : `${value}Z`);
+}
+
 export function formatTimestamp(value: string) {
-  return new Date(value).toLocaleString("en-US", {
+  return parseInstant(value).toLocaleString("en-US", {
     month: "short",
     day: "numeric",
     hour: "numeric",
@@ -181,18 +189,72 @@ export function formatTimestamp(value: string) {
 }
 
 export function formatDate(value: string) {
-  return new Date(value).toLocaleDateString("en-US", {
+  return parseInstant(value).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     timeZone: "UTC",
   });
 }
 
-export function toChartSeries(scores: PatientTrendResponse["scores"]) {
-  return scores.map((item) => ({
-    label: formatDate(item.t),
+export function formatTime(value: string) {
+  return parseInstant(value).toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "UTC",
+  });
+}
+
+const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+
+function utcDayKey(date: Date): string {
+  return `${date.getUTCFullYear()}-${date.getUTCMonth()}-${date.getUTCDate()}`;
+}
+
+/**
+ * Build chart series for the rolling-score trend.
+ *
+ * Strategy:
+ * - Filter samples to the requested window (`days`).
+ * - Keep every UserScore sample (one per scored event — manual and Knot
+ *   alike) so the line shows real intra-day movement instead of collapsing
+ *   to one point per day.
+ * - When the earliest real sample is well after the window start, anchor a
+ *   neutral baseline (50) at the window start. This makes the 7D and 30D
+ *   toggles produce visually distinct curves even when every real sample
+ *   is clustered into today.
+ * - When all rendered points fall on a single UTC day, switch x-axis
+ *   labels to time-of-day; otherwise show short dates.
+ */
+export function toChartSeries(
+  scores: PatientTrendResponse["scores"],
+  opts: { days?: number } = {},
+) {
+  const items = scores
+    .map((item) => ({ item, parsed: parseInstant(item.t) }))
+    .sort((a, b) => a.parsed.getTime() - b.parsed.getTime());
+  const now = Date.now();
+  const cutoffMs = opts.days ? now - opts.days * DAY_MS : 0;
+  const inWindow = items.filter(({ parsed }) => parsed.getTime() >= cutoffMs);
+  if (inWindow.length === 0) return [];
+  const earliestSampleMs = inWindow[0].parsed.getTime();
+  const needsBaselineAnchor = Boolean(opts.days) && earliestSampleMs - cutoffMs > HOUR_MS;
+  const points: { item: PatientTrendResponse["scores"][number]; parsed: Date }[] = [];
+  if (needsBaselineAnchor) {
+    const anchorDate = new Date(cutoffMs);
+    points.push({
+      parsed: anchorDate,
+      item: { t: anchorDate.toISOString(), score: 50, band: "normal" },
+    });
+  }
+  points.push(...inWindow);
+  const uniqueDays = new Set(points.map(({ parsed }) => utcDayKey(parsed)));
+  const useTimeLabels = uniqueDays.size <= 1;
+  return points.map(({ item }) => ({
+    label: useTimeLabels ? formatTime(item.t) : formatDate(item.t),
     score: Math.round(item.score * 10) / 10,
     risk: cnRiskFromBand(item.band),
+    t: item.t,
   }));
 }
 
@@ -232,6 +294,14 @@ export type ContributionFactor = {
   share: number;
   score: number;
   occurredAt: string;
+  merchant: string | null;
+  source: string;
+};
+
+export type ContributionSummary = {
+  factors: ContributionFactor[];
+  eventCount: number;
+  rollingScore: number;
 };
 
 function pickIcon(score: number, glycemicImpact?: string | null): string {
@@ -255,6 +325,20 @@ export function buildContributionFactors(
   events: FoodEvent[],
   options: { now?: Date; limit?: number } = {},
 ): ContributionFactor[] {
+  return buildContributionSummary(events, options).factors;
+}
+
+/**
+ * Real per-event contribution to the rolling metabolic score, plus the
+ * exact rolling score the factors are explaining and the count of
+ * windowed events that fed it. Mirrors the backend reducer in
+ * `api/app/scoring/rules.py` so the UI surfaces the same number the
+ * server-side scorer just persisted.
+ */
+export function buildContributionSummary(
+  events: FoodEvent[],
+  options: { now?: Date; limit?: number } = {},
+): ContributionSummary {
   const limit = options.limit ?? 3;
   const now = options.now ?? new Date();
   const windowStart = now.getTime() - ROLLING_WINDOW_DAYS * 24 * 60 * 60 * 1000;
@@ -262,29 +346,41 @@ export function buildContributionFactors(
     (event): event is FoodEvent & { score: number } =>
       typeof event.score === "number" &&
       Number.isFinite(event.score) &&
-      new Date(event.occurred_at).getTime() >= windowStart,
+      parseInstant(event.occurred_at).getTime() >= windowStart,
   );
-  if (scored.length === 0) return [];
-  const ranked = scored
-    .map((event) => {
-      const occurredAt = new Date(event.occurred_at).getTime();
-      const hoursAgo = Math.max(0, (now.getTime() - occurredAt) / (60 * 60 * 1000));
-      const decayWeight = Math.exp(-hoursAgo / DECAY_HOURS);
-      const pull = decayWeight * (event.score - 50);
-      return { event, pull };
-    })
+  if (scored.length === 0) {
+    return { factors: [], eventCount: 0, rollingScore: 50 };
+  }
+  let weightedScoreSum = 0;
+  let weightSum = 0;
+  const decorated = scored.map((event) => {
+    const occurredAt = parseInstant(event.occurred_at).getTime();
+    const hoursAgo = Math.max(0, (now.getTime() - occurredAt) / (60 * 60 * 1000));
+    const decayWeight = Math.exp(-hoursAgo / DECAY_HOURS);
+    const pull = decayWeight * (event.score - 50);
+    weightedScoreSum += decayWeight * event.score;
+    weightSum += decayWeight;
+    return { event, pull };
+  });
+  const rollingScore = weightSum > 0 ? weightedScoreSum / weightSum : 50;
+  const ranked = [...decorated]
     .sort((a, b) => Math.abs(b.pull) - Math.abs(a.pull))
     .slice(0, limit);
   const total = ranked.reduce((sum, item) => sum + Math.abs(item.pull), 0);
-  if (total === 0) return [];
-  return ranked.map(({ event, pull }) => ({
+  if (total === 0) {
+    return { factors: [], eventCount: scored.length, rollingScore };
+  }
+  const factors = ranked.map(({ event, pull }) => ({
     label: event.item_name,
     weight: Math.round((Math.abs(pull) / total) * 100),
     share: pull / total,
     score: event.score,
     occurredAt: event.occurred_at,
+    merchant: event.merchant ?? null,
+    source: event.source,
     icon: pickIcon(event.score, event.glycemic_impact),
   }));
+  return { factors, eventCount: scored.length, rollingScore };
 }
 
 export function groupBandCounts(members: InsurerMember[]) {
