@@ -276,9 +276,6 @@ export default function PatientDashboard() {
                   </div>
                   <div className="hero-actions">
                     <StructuralButton href="/dashboard/trends">View trends</StructuralButton>
-                    <StructuralButton href="/insurer" variant="secondary">
-                      Insurer mirror
-                    </StructuralButton>
                   </div>
                 </div>
               </div>
