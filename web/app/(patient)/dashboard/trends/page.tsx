@@ -5,6 +5,7 @@ import { ArrowLeftRight } from "lucide-react";
 
 import { AppShell } from "@/components/layout/app-shell";
 import { PageTransition } from "@/components/layout/page-transition";
+import { PatientAccessPanel } from "@/components/patient-access-panel";
 import { StructuralButton } from "@/components/ui/structural-button";
 import { TrendChart } from "@/components/ui/trend-chart";
 import { useApi } from "@/lib/api";
@@ -13,9 +14,19 @@ import { formatCurrency, PatientTrendResponse, toChartSeries, toPremiumSeries } 
 export default function TrendsPage() {
   const { request } = useApi();
   const [data, setData] = useState<PatientTrendResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    request<PatientTrendResponse>("/patient/trends?days=30").then(setData).catch(console.error);
+    request<PatientTrendResponse>("/patient/trends?days=30").then(
+      (nextData) => {
+        setData(nextData);
+        setError(null);
+      },
+      (nextError: unknown) => {
+        setData(null);
+        setError(nextError instanceof Error ? nextError.message : "Failed to load trends");
+      },
+    );
   }, [request]);
 
   const scoreSeries = useMemo(() => toChartSeries(data?.scores ?? []), [data]);
@@ -24,6 +35,14 @@ export default function TrendsPage() {
   return (
     <AppShell role="patient">
       <PageTransition>
+        {error ? (
+          <PatientAccessPanel
+            title="This account cannot open patient trends."
+            error={error}
+          />
+        ) : null}
+
+        {!error ? (
         <section className="landing-section">
           <div className="glass-card chart-card span-full">
             <div className="toolbar-row">
@@ -40,13 +59,16 @@ export default function TrendsPage() {
             </div>
           </div>
         </section>
+        ) : null}
 
-        {!data ? (
+        {!error && !data ? (
           <section className="landing-section">
             <div className="skeleton-card span-full skeleton-h-md" />
             <div className="skeleton-card span-full skeleton-h-md" />
           </section>
-        ) : (
+        ) : null}
+
+        {!error && data ? (
           <>
             <section className="landing-section">
               <div className="glass-card chart-card span-full">
@@ -75,7 +97,7 @@ export default function TrendsPage() {
               </div>
             </section>
           </>
-        )}
+        ) : null}
       </PageTransition>
     </AppShell>
   );
