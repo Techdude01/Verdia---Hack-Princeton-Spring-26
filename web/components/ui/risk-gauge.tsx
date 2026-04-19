@@ -1,18 +1,54 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { motion, useMotionValue, useReducedMotion, useSpring } from "framer-motion";
+import { useEffect, useState } from "react";
+import { useMotionValue, useReducedMotion, useSpring } from "framer-motion";
 
 import { AnimatedNumber } from "@/components/ui/animated-number";
 import { RiskBadge } from "@/components/ui/risk-badge";
 import { cnRiskFromBand, riskFromScore } from "@/lib/verdia";
 
 const GAUGE_PATH = "M 30 160 A 130 130 0 0 1 290 160";
-const SEGMENTS = [
-  { start: 0, length: 0.34, color: "var(--risk-low)" },
-  { start: 0.34, length: 0.33, color: "var(--risk-med)" },
-  { start: 0.67, length: 0.33, color: "var(--risk-high)" },
-];
+const ARC_COLORS = {
+  low: "#65a30d",
+  medium: "#f97316",
+  high: "#dc2626",
+} as const;
+
+function clampScore(score: number) {
+  return Math.max(0, Math.min(100, score));
+}
+
+function hexToRgb(hex: string) {
+  const normalized = hex.replace("#", "");
+  const value = Number.parseInt(normalized, 16);
+  return {
+    r: (value >> 16) & 255,
+    g: (value >> 8) & 255,
+    b: value & 255,
+  };
+}
+
+function mixChannel(start: number, end: number, amount: number) {
+  return Math.round(start + (end - start) * amount);
+}
+
+function mixHex(startHex: string, endHex: string, amount: number) {
+  const start = hexToRgb(startHex);
+  const end = hexToRgb(endHex);
+  const toHex = (value: number) => value.toString(16).padStart(2, "0");
+
+  return `#${toHex(mixChannel(start.r, end.r, amount))}${toHex(mixChannel(start.g, end.g, amount))}${toHex(mixChannel(start.b, end.b, amount))}`;
+}
+
+function gaugeColorFromScore(score: number) {
+  const normalized = clampScore(score) / 100;
+
+  if (normalized <= 0.5) {
+    return mixHex(ARC_COLORS.low, ARC_COLORS.medium, normalized / 0.5);
+  }
+
+  return mixHex(ARC_COLORS.medium, ARC_COLORS.high, (normalized - 0.5) / 0.5);
+}
 
 export function RiskGauge({
   score,
@@ -25,24 +61,26 @@ export function RiskGauge({
 }) {
   const prefersReducedMotion = useReducedMotion();
   const risk = band ? cnRiskFromBand(band) : riskFromScore(score);
-  const motionValue = useMotionValue(score / 100);
+  const clampedScore = clampScore(score);
+  const normalizedScore = clampedScore / 100;
+  const motionValue = useMotionValue(normalizedScore);
   const spring = useSpring(motionValue, { damping: 30, stiffness: 100 });
-  const [pathLength, setPathLength] = useState(score / 100);
+  const [progress, setProgress] = useState(clampedScore);
+  const arcColor = gaugeColorFromScore(clampedScore);
+  const dashLength = Math.max(0, Math.min(100, progress));
 
   useEffect(() => {
-    motionValue.set(score / 100);
-  }, [motionValue, score]);
+    motionValue.set(normalizedScore);
+  }, [motionValue, normalizedScore]);
 
   useEffect(() => {
     if (prefersReducedMotion) {
-      setPathLength(score / 100);
+      setProgress(clampedScore);
       return;
     }
-    const unsubscribe = spring.on("change", (latest) => setPathLength(latest));
+    const unsubscribe = spring.on("change", (latest) => setProgress(clampScore(latest * 100)));
     return unsubscribe;
-  }, [prefersReducedMotion, score, spring]);
-
-  const riskLabel = useMemo(() => risk.toUpperCase(), [risk]);
+  }, [clampedScore, normalizedScore, prefersReducedMotion, spring]);
 
   return (
     <div className="relative overflow-hidden rounded-[24px] border border-[rgba(14,116,144,0.2)] bg-[linear-gradient(155deg,rgba(255,255,255,0.96),rgba(236,253,245,0.86))] p-5 shadow-[0_14px_36px_rgba(14,116,144,0.12)] md:p-6">
@@ -58,39 +96,41 @@ export function RiskGauge({
       <svg
         viewBox="0 0 320 210"
         role="img"
-        aria-label={`Metabolic risk score: ${score.toFixed(0)} out of 100, ${riskLabel} risk`}
+        aria-label={`Metabolic risk score: ${clampedScore.toFixed(0)} out of 100, ${risk.toUpperCase()} risk`}
       >
         <title>Metabolic risk gauge</title>
-        <desc>A three-zone arc gauge showing low, medium, and high risk ranges.</desc>
-        <path d={GAUGE_PATH} stroke="rgba(15, 23, 42, 0.08)" strokeWidth="18" strokeLinecap="round" fill="none" />
-        {SEGMENTS.map((segment) => (
-          <path
-            key={segment.color}
-            d={GAUGE_PATH}
-            fill="none"
-            stroke={segment.color}
-            strokeWidth="18"
-            strokeLinecap="round"
-            pathLength={1}
-            strokeDasharray={`${segment.length} ${1 - segment.length}`}
-            strokeDashoffset={-segment.start}
-            opacity="0.25"
-          />
-        ))}
-        <motion.path
+        <desc>A semicircle gauge with a muted full track and a score-based fill that changes from green to red.</desc>
+        <path
           d={GAUGE_PATH}
-          fill="none"
-          stroke="var(--accent-primary)"
-          strokeWidth="14"
+          pathLength={100}
+          stroke="rgba(15, 23, 42, 0.08)"
+          strokeWidth="22"
           strokeLinecap="round"
-          pathLength={1}
-          style={{ pathLength }}
+          fill="none"
+        />
+        <path
+          d={GAUGE_PATH}
+          pathLength={100}
+          stroke="rgba(255, 255, 255, 0.98)"
+          strokeWidth="18"
+          strokeLinecap="round"
+          fill="none"
+        />
+        <path
+          d={GAUGE_PATH}
+          pathLength={100}
+          stroke={arcColor}
+          strokeWidth="18"
+          strokeLinecap="round"
+          fill="none"
+          strokeDasharray={`${dashLength} 100`}
+          strokeDashoffset={0}
         />
       </svg>
 
       <div className="text-center">
         <div className="card-value" aria-live="polite">
-          <AnimatedNumber value={score} decimals={0} />
+          <AnimatedNumber value={clampedScore} decimals={0} />
         </div>
         <div className="card-copy">Current rolling score</div>
       </div>

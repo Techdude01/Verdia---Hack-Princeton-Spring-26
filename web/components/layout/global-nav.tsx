@@ -68,7 +68,6 @@ export function GlobalNav({ role }: { role: AppRole }) {
         </div>
 
         <div className="global-nav__cluster global-nav__cluster--right">
-          <span className="role-badge">{role}</span>
           <RoleSwitcher role={role} />
           <LiveIndicator />
           <AuthCluster />
