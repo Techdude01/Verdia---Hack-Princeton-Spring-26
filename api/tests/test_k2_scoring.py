@@ -162,15 +162,13 @@ def test_score_food_retries_after_placeholder_reasoning(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_scan_food_image_uses_multimodal_response(monkeypatch):
-    monkeypatch.setattr(gemini.settings, "OLLAMA_VISION_MODEL", "gemma3:test")
-
-    async def _fake_ollama(prompt: str, image_bytes: bytes) -> str:
+    async def _fake_vision(**_kwargs) -> str:
         return (
             '{"is_food":true,"confidence":0.85,"items":[{"name":"Avocado toast","quantity":1.5,'
             '"serving_unit":"serving"}],"serving_unit":"serving","notes":"Toast slice with avocado spread is visible."}'
         )
 
-    monkeypatch.setattr(gemini, "_ollama_vision_chat", _fake_ollama)
+    monkeypatch.setattr(gemini, "_call_vision_chat", _fake_vision)
 
     result = await gemini.scan_food_image(
         image_bytes=b"test-image",
@@ -182,15 +180,15 @@ async def test_scan_food_image_uses_multimodal_response(monkeypatch):
     assert result.item_name == "Avocado toast"
     assert result.quantity == 1.5
     assert result.confidence == 0.85
-    assert result.model_version == "gemma4:e4b"
+    assert result.model_version == gemini._active_vision_model_name()
 
 
 @pytest.mark.asyncio
 async def test_scan_food_image_falls_back_when_ollama_errors(monkeypatch):
-    async def _raise_ollama(prompt: str, image_bytes: bytes) -> str:
+    async def _raise_vision(**_kwargs) -> str:
         raise RuntimeError("ollama down")
 
-    monkeypatch.setattr(gemini, "_ollama_vision_chat", _raise_ollama)
+    monkeypatch.setattr(gemini, "_call_vision_chat", _raise_vision)
 
     result = await gemini.scan_food_image(
         image_bytes=b"test-image",

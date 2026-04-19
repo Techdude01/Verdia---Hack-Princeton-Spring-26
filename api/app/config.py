@@ -16,6 +16,14 @@ class Settings(BaseSettings):
     OLLAMA_VISION_TIMEOUT_SECONDS: float = 8.0
     OLLAMA_VISION_MAX_RETRIES: int = 3
     VISION_CONFIDENCE_THRESHOLD: float = 0.5
+
+    # Vision backend selector: "ollama" or "lmstudio".
+    # LM Studio exposes an OpenAI-compatible Chat Completions API; point this
+    # at a multimodal model loaded in LM Studio (e.g. gemma-4-E4B-it).
+    VISION_BACKEND: str = "ollama"
+    LMSTUDIO_API_URL: str = "http://host.docker.internal:1234/v1/chat/completions"
+    LMSTUDIO_VISION_MODEL: str = "lmstudio-community/gemma-4-E4B-it-GGUF"
+    LMSTUDIO_API_KEY: str = "lm-studio"
     TAVILY_API_KEY: str = ""
     TAVILY_API_URL: str = "https://api.tavily.com/search"
 

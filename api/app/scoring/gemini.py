@@ -25,6 +25,54 @@ class NotFoodError(ValueError):
     """Raised when the item is not a food or drink."""
 
 
+VISION_BACKEND_OLLAMA = "ollama"
+VISION_BACKEND_LMSTUDIO = "lmstudio"
+
+_JSON_VISION_SYSTEM_PROMPT = (
+    "You parse food/drink photos into JSON for a clinical nutrition app.\n"
+    "\n"
+    "PROCEDURE (follow in order):\n"
+    "1. OCR first. Read every visible word, logo, and number on packaging, cans, bottles, "
+    "menus, or labels exactly as printed. Treat the printed brand name as the source of truth "
+    "for packaged products.\n"
+    "2. Visual analysis second. Only after OCR, examine shape, color, texture, and plating.\n"
+    "3. Naming. Use the OCR brand + flavor verbatim for packaged items "
+    "(e.g. 'Celsius Sparkling Orange', not 'orange juice'). For prepared dishes, use the "
+    "specific dish name from the most plausible cuisine, not a Western lookalike.\n"
+    "\n"
+    "STRICT RULES:\n"
+    "- Never invent, complete, or guess OCR text. Only report characters that are clearly legible. "
+    "If a brand is partially visible, report only the readable fragment in ocr_text.\n"
+    "- Never substitute a more familiar product or dish for what is actually shown. "
+    "Do NOT map Celsius -> orange juice / Sprite, dal/daal -> Greek curry, biryani -> fried rice, "
+    "congee -> oatmeal, miso soup -> chicken broth, etc.\n"
+    "- For canned or bottled drinks: if you cannot read a brand, name it generically by visible "
+    "attributes (e.g. 'unidentified energy drink, orange-colored can') and lower confidence "
+    "to <= 0.4. Do NOT default to common sodas or juices.\n"
+    "- For South Asian, East Asian, Middle Eastern, African, or Latin American dishes, prefer "
+    "the authentic name (dal, daal, dosa, pho, congee, injera, tagine, ceviche) over a Western "
+    "approximation.\n"
+    "- If the image shows a plated/cooked dish, do not output a packaged-beverage label.\n"
+    "- If no clear text is visible, set ocr_text to null and cap confidence at 0.6.\n"
+    "- If you are uncertain between two items, pick the more visually-supported one and lower "
+    "confidence accordingly; never blend them.\n"
+    "\n"
+    "Return strict JSON with keys: is_food, confidence, items, serving_unit, notes, ingredients, ocr_text."
+)
+
+_CONTEXT_VISION_SYSTEM_PROMPT = (
+    "You are a visual evidence extractor for food images.\n"
+    "Always perform OCR before naming an item; brand text on packaging is the source of truth.\n"
+    "Provide short factual context only from visible evidence.\n"
+    "Never fabricate, autocomplete, or guess OCR text. Report only legible characters.\n"
+    "Never replace what is shown with a more familiar product or dish "
+    "(no 'Celsius -> orange juice', no 'dal -> Greek curry').\n"
+    "For packaged beverages, prefer visible brand text over generic drink guesses; "
+    "if unreadable, say so and stay generic.\n"
+    "For ethnic prepared dishes, prefer authentic dish names over Western approximations."
+)
+
+
 @dataclass
 class FoodScoreResult:
     metabolic_risk_score: int
@@ -333,7 +381,7 @@ def _parse_image_response(text: str) -> FoodImageResult:
         item_name=first.name[:255],
         quantity=first.quantity,
         reasoning=reasoning,
-        model_version=settings.OLLAMA_VISION_MODEL,
+        model_version=_active_vision_model_name(),
         is_food=payload.is_food,
         confidence=payload.confidence,
         items=[
@@ -372,84 +420,135 @@ def _fallback_image_result(item_hint: str | None, reason: str) -> FoodImageResul
     )
 
 
-async def _ollama_vision_chat(prompt: str, image_bytes: bytes) -> str:
-    encoded_image = base64.b64encode(image_bytes).decode("ascii")
-    payload = {
+def _active_vision_backend() -> str:
+    backend = (settings.VISION_BACKEND or VISION_BACKEND_OLLAMA).strip().lower()
+    if backend not in {VISION_BACKEND_OLLAMA, VISION_BACKEND_LMSTUDIO}:
+        log.warning("Unknown VISION_BACKEND=%r, falling back to ollama", backend)
+        return VISION_BACKEND_OLLAMA
+    return backend
+
+
+def _active_vision_model_name() -> str:
+    if _active_vision_backend() == VISION_BACKEND_LMSTUDIO:
+        return settings.LMSTUDIO_VISION_MODEL
+    return settings.OLLAMA_VISION_MODEL
+
+
+def _build_ollama_payload(
+    *, system_prompt: str, user_prompt: str, encoded_image: str, json_mode: bool
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
         "model": settings.OLLAMA_VISION_MODEL,
         "stream": False,
-        "format": "json",
-        "options": {
-            "temperature": 0.2,
-            "top_p": 0.9,
-        },
+        "options": {"temperature": 0.2 if json_mode else 0.0, "top_p": 0.9},
         "messages": [
-            {
-                "role": "system",
-                "content": (
-                    "You parse food/drink photos into JSON for a clinical nutrition app.\n"
-                    "\n"
-                    "PROCEDURE (follow in order):\n"
-                    "1. OCR first. Read every visible word, logo, and number on packaging, cans, bottles, "
-                    "menus, or labels exactly as printed. Treat the printed brand name as the source of truth "
-                    "for packaged products.\n"
-                    "2. Visual analysis second. Only after OCR, examine shape, color, texture, and plating.\n"
-                    "3. Naming. Use the OCR brand + flavor verbatim for packaged items "
-                    "(e.g. 'Celsius Sparkling Orange', not 'orange juice'). For prepared dishes, use the "
-                    "specific dish name from the most plausible cuisine, not a Western lookalike.\n"
-                    "\n"
-                    "STRICT RULES:\n"
-                    "- Never invent, complete, or guess OCR text. Only report characters that are clearly legible. "
-                    "If a brand is partially visible, report only the readable fragment in ocr_text.\n"
-                    "- Never substitute a more familiar product or dish for what is actually shown. "
-                    "Do NOT map Celsius -> orange juice / Sprite, dal/daal -> Greek curry, biryani -> fried rice, "
-                    "congee -> oatmeal, miso soup -> chicken broth, etc.\n"
-                    "- For canned or bottled drinks: if you cannot read a brand, name it generically by visible "
-                    "attributes (e.g. 'unidentified energy drink, orange-colored can') and lower confidence "
-                    "to <= 0.4. Do NOT default to common sodas or juices.\n"
-                    "- For South Asian, East Asian, Middle Eastern, African, or Latin American dishes, prefer "
-                    "the authentic name (dal, daal, dosa, pho, congee, injera, tagine, ceviche) over a Western "
-                    "approximation.\n"
-                    "- If the image shows a plated/cooked dish, do not output a packaged-beverage label.\n"
-                    "- If no clear text is visible, set ocr_text to null and cap confidence at 0.6.\n"
-                    "- If you are uncertain between two items, pick the more visually-supported one and lower "
-                    "confidence accordingly; never blend them.\n"
-                    "\n"
-                    "Return strict JSON with keys: is_food, confidence, items, serving_unit, notes, ingredients, ocr_text."
-                ),
-            },
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt, "images": [encoded_image]},
+        ],
+    }
+    if json_mode:
+        payload["format"] = "json"
+    return payload
+
+
+def _build_lmstudio_payload(
+    *, system_prompt: str, user_prompt: str, encoded_image: str, mime_type: str, json_mode: bool
+) -> dict[str, Any]:
+    image_data_url = f"data:{mime_type or 'image/jpeg'};base64,{encoded_image}"
+    return {
+        "model": settings.LMSTUDIO_VISION_MODEL,
+        "stream": False,
+        "temperature": 0.2 if json_mode else 0.0,
+        "top_p": 0.9,
+        "messages": [
+            {"role": "system", "content": system_prompt},
             {
                 "role": "user",
-                "content": prompt,
-                "images": [encoded_image],
+                "content": [
+                    {"type": "text", "text": user_prompt},
+                    {"type": "image_url", "image_url": {"url": image_data_url}},
+                ],
             },
         ],
     }
+
+
+async def _post_vision_with_retry(
+    *, url: str, payload: dict[str, Any], headers: Optional[dict[str, str]] = None
+) -> dict[str, Any]:
     timeout_s = max(1.0, float(settings.OLLAMA_VISION_TIMEOUT_SECONDS))
     max_retries = max(1, int(settings.OLLAMA_VISION_MAX_RETRIES))
     timeout = httpx.Timeout(timeout_s, connect=min(3.0, timeout_s))
-
     async with httpx.AsyncClient(timeout=timeout) as client:
         for attempt in range(max_retries):
             try:
-                response = await client.post(settings.OLLAMA_API_URL, json=payload)
+                response = await client.post(url, json=payload, headers=headers)
                 response.raise_for_status()
-                data = response.json()
-                content = str((data.get("message") or {}).get("content", "")).strip()
-                if not content:
-                    raise ValueError("Empty response content from Ollama vision model")
-                return content
+                return response.json()
             except (httpx.HTTPError, ValueError) as exc:
                 if attempt == max_retries - 1:
                     raise
                 backoff = 0.35 * (2**attempt)
                 log.warning(
-                    "Retrying Ollama vision call after error (%s/%s): %s",
+                    "Retrying vision call after error (%s/%s): %s",
                     attempt + 1,
                     max_retries,
                     exc,
                 )
                 await asyncio.sleep(backoff)
     raise RuntimeError("Unreachable vision retry state")
+
+
+async def _call_vision_chat(
+    *,
+    system_prompt: str,
+    user_prompt: str,
+    image_bytes: bytes,
+    mime_type: str = "image/jpeg",
+    json_mode: bool = False,
+) -> str:
+    encoded_image = base64.b64encode(image_bytes).decode("ascii")
+    backend = _active_vision_backend()
+    if backend == VISION_BACKEND_LMSTUDIO:
+        payload = _build_lmstudio_payload(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            encoded_image=encoded_image,
+            mime_type=mime_type,
+            json_mode=json_mode,
+        )
+        headers = {"Authorization": f"Bearer {settings.LMSTUDIO_API_KEY or 'lm-studio'}"}
+        data = await _post_vision_with_retry(
+            url=settings.LMSTUDIO_API_URL, payload=payload, headers=headers
+        )
+        choices = data.get("choices") or []
+        message = (choices[0].get("message") if choices else {}) or {}
+        content = str(message.get("content", "")).strip()
+        if not content:
+            raise ValueError("Empty response content from LM Studio vision model")
+        return content
+
+    payload = _build_ollama_payload(
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        encoded_image=encoded_image,
+        json_mode=json_mode,
+    )
+    data = await _post_vision_with_retry(url=settings.OLLAMA_API_URL, payload=payload)
+    content = str((data.get("message") or {}).get("content", "")).strip()
+    if not content:
+        raise ValueError("Empty response content from Ollama vision model")
+    return content
+
+
+async def _ollama_vision_chat(prompt: str, image_bytes: bytes) -> str:
+    """Backward-compatible JSON vision call. Routes through the active backend."""
+    return await _call_vision_chat(
+        system_prompt=_JSON_VISION_SYSTEM_PROMPT,
+        user_prompt=prompt,
+        image_bytes=image_bytes,
+        json_mode=True,
+    )
 
 
 async def scan_food_image_context(
@@ -464,7 +563,6 @@ async def scan_food_image_context(
     a1c = profile.get("baseline_A1C", 5.9)
     conditions = ", ".join(profile.get("conditions", []) or ["none"])
 
-    encoded_image = base64.b64encode(image_bytes).decode("ascii")
     prompt = (
         "Describe only what is visibly present in this food/drink image.\n"
         "Return plain text with sections:\n"
@@ -492,47 +590,14 @@ async def scan_food_image_context(
     if hint:
         prompt += f"- optional_user_hint: {hint}\n"
 
-    payload = {
-        "model": settings.OLLAMA_VISION_MODEL,
-        "stream": False,
-        "options": {"temperature": 0.0, "top_p": 0.9},
-        "messages": [
-            {
-                "role": "system",
-                "content": (
-                    "You are a visual evidence extractor for food images.\n"
-                    "Always perform OCR before naming an item; brand text on packaging is the source of truth.\n"
-                    "Provide short factual context only from visible evidence.\n"
-                    "Never fabricate, autocomplete, or guess OCR text. Report only legible characters.\n"
-                    "Never replace what is shown with a more familiar product or dish (no 'Celsius -> orange juice', no 'dal -> Greek curry').\n"
-                    "For packaged beverages, prefer visible brand text over generic drink guesses; if unreadable, say so and stay generic.\n"
-                    "For ethnic prepared dishes, prefer authentic dish names over Western approximations."
-                ),
-            },
-            {"role": "user", "content": prompt, "images": [encoded_image]},
-        ],
-    }
-
-    timeout_s = max(1.0, float(settings.OLLAMA_VISION_TIMEOUT_SECONDS))
-    max_retries = max(1, int(settings.OLLAMA_VISION_MAX_RETRIES))
-    timeout = httpx.Timeout(timeout_s, connect=min(3.0, timeout_s))
-
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        for attempt in range(max_retries):
-            try:
-                response = await client.post(settings.OLLAMA_API_URL, json=payload)
-                response.raise_for_status()
-                data = response.json()
-                content = str((data.get("message") or {}).get("content", "")).strip()
-                if not content:
-                    raise ValueError("Empty response content from Ollama vision model")
-                return {"context": content, "model_version": settings.OLLAMA_VISION_MODEL}
-            except (httpx.HTTPError, ValueError) as exc:
-                if attempt == max_retries - 1:
-                    raise
-                await asyncio.sleep(0.35 * (2**attempt))
-
-    raise RuntimeError("Unreachable vision retry state")
+    content = await _call_vision_chat(
+        system_prompt=_CONTEXT_VISION_SYSTEM_PROMPT,
+        user_prompt=prompt,
+        image_bytes=image_bytes,
+        mime_type=mime_type,
+        json_mode=False,
+    )
+    return {"context": content, "model_version": _active_vision_model_name()}
 
 
 async def scan_food_image(
@@ -584,12 +649,18 @@ async def scan_food_image(
         prompt += f"- optional_user_hint: {hint}\n"
 
     try:
-        text = await _ollama_vision_chat(prompt, image_bytes)
+        text = await _call_vision_chat(
+            system_prompt=_JSON_VISION_SYSTEM_PROMPT,
+            user_prompt=prompt,
+            image_bytes=image_bytes,
+            mime_type=mime_type,
+            json_mode=True,
+        )
         parsed = _parse_image_response(text)
-        parsed.model_version = settings.OLLAMA_VISION_MODEL
+        parsed.model_version = _active_vision_model_name()
         return parsed
     except Exception as exc:
-        log.exception("Ollama vision scan failed; using fallback label: %s", exc)
+        log.exception("Vision scan failed; using fallback label: %s", exc)
         return _fallback_image_result(
             hint,
             "Image parsing failed locally; using hint/generic label so scoring can continue.",
