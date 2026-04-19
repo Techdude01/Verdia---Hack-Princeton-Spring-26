@@ -2,6 +2,7 @@ import pytest
 
 from app.lib import llm
 from app.scoring import gemini
+from app.scoring import pipeline
 
 
 @pytest.fixture(autouse=True)
@@ -32,6 +33,30 @@ def test_parse_image_response_json():
     assert result.is_food is True
     assert result.confidence == 0.92
     assert result.items[0].serving_unit == "bowl"
+
+
+def test_parse_image_response_accepts_single_item_shape():
+    payload = '{"name":"red apple","quantity":1,"serving_unit":"piece"}'
+    result = gemini._parse_image_response(payload)
+    assert result.item_name == "red apple"
+    assert result.is_food is True
+    assert result.confidence > 0
+    assert result.items[0].serving_unit == "piece"
+
+
+def test_parse_image_response_strips_json_code_fence():
+    payload = (
+        '{"is_food":true,"confidence":0.9,"items":[{"name":"Pineapple","quantity":1.0,'
+        '"serving_unit":"cup"}],"serving_unit":null,"notes":null,"ingredients":[],"ocr_text":null}'
+    )
+    fenced = "```json\n" + payload + "\n```"
+    result = gemini._parse_image_response(fenced)
+    assert result.item_name == "Pineapple"
+
+
+def test_infer_item_name_from_context_accepts_markdown_observed_line():
+    ctx = "**Observed item(s):** Whole fresh pineapple, sliced\nVisible text: none\n"
+    assert pipeline.infer_item_name_from_context(ctx) == "Whole fresh pineapple"
 
 
 def test_parse_k2_response_with_trailing_text():

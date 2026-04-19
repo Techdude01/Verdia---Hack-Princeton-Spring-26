@@ -16,6 +16,11 @@ from app.insurance import pricing
 
 log = logging.getLogger(__name__)
 
+_OBSERVED_ITEM_CONTEXT = re.compile(
+    r"(?i)observed\s+items?(?:\s*\([^)]*\))?\s*:\s*(.+)",
+)
+_VISIBLE_TEXT_CONTEXT = re.compile(r"(?i)visible\s+text\s*:\s*(.+)")
+
 _GENERIC_NAME_TOKENS = {
     "",
     "food",
@@ -44,6 +49,14 @@ def infer_item_name_from_context(context: str | None) -> str | None:
     for line in context.splitlines():
         stripped = line.strip()
         if not stripped:
+            continue
+        obs = _OBSERVED_ITEM_CONTEXT.search(stripped)
+        if obs:
+            candidate = re.sub(r"^[*_`:\s\-]+", "", obs.group(1)).strip()
+            continue
+        vis = _VISIBLE_TEXT_CONTEXT.search(stripped)
+        if vis:
+            visible_text = re.sub(r"^[*_`:\s\-]+", "", vis.group(1)).strip()
             continue
         if stripped.lower().startswith("observed item"):
             candidate = stripped.split(":", 1)[1].strip() if ":" in stripped else ""
@@ -466,12 +479,10 @@ async def process_image_event_in_background(
             json_model = image_result.model_version
             json_confidence = float(getattr(image_result, "confidence", 0.0) or 0.0)
             json_is_food = bool(getattr(image_result, "is_food", True))
-            # Skip the heuristic fallback name and any generic placeholder.
-            if (
-                json_model
-                and json_model != "heuristic-v1"
-                and not _is_generic_name(image_result.item_name)
-            ):
+            # Use JSON/item_name whenever it is specific. `heuristic-v1` here means the
+            # structured vision call failed and scan_food_image returned a local fallback;
+            # that fallback may still carry a good item_hint label and must not be dropped.
+            if json_model and not _is_generic_name(image_result.item_name):
                 json_item_name = image_result.item_name
 
         resolved_item_name = (

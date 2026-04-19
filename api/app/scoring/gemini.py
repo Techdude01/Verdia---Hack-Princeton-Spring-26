@@ -407,8 +407,39 @@ def normalize_image_for_vision(image_bytes: bytes) -> tuple[bytes, str]:
     return out.getvalue(), "image/jpeg"
 
 
+def _coerce_vision_payload(raw: dict[str, Any]) -> dict[str, Any]:
+    """Normalise common deviations from the documented vision JSON envelope.
+
+    Some models (notably Gemini/Gemma) return a single item dict
+    (``{"name": "red apple", "quantity": 1, "serving_unit": "piece"}``) or an
+    ``items`` array without the wrapping ``is_food`` / ``confidence`` fields.
+    Wrap those into the expected envelope so the rest of the pipeline keeps
+    using the structured result instead of dropping to the fallback label.
+    """
+    payload = dict(raw)
+    items = payload.get("items")
+    if not isinstance(items, list) or not items:
+        if "name" in payload:
+            payload["items"] = [
+                {
+                    "name": payload.get("name"),
+                    "quantity": payload.get("quantity", 1.0),
+                    "serving_unit": payload.get("serving_unit"),
+                }
+            ]
+    payload.setdefault("is_food", True)
+    payload.setdefault("confidence", 0.6)
+    return payload
+
+
 def _parse_image_response(text: str) -> FoodImageResult:
-    raw = _extract_first_json_object(text.strip())
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = cleaned.strip("`")
+        if cleaned.lower().startswith("json"):
+            cleaned = cleaned[4:].strip()
+    raw = _extract_first_json_object(cleaned)
+    raw = _coerce_vision_payload(raw)
     try:
         payload = _VisionPayloadSchema.model_validate(raw)
     except ValidationError as exc:
