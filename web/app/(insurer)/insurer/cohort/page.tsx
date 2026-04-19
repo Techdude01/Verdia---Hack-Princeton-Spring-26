@@ -7,8 +7,9 @@ import { CohortHeatmap } from "@/components/ui/cohort-heatmap";
 import { InsurerAccessPanel } from "@/components/ui/insurer-access-panel";
 import { useApi } from "@/lib/api";
 import {
+  buildCohortFinancials,
   CohortResponse,
-  formatCurrency,
+  formatCompactCurrency,
   groupBandCounts,
   InsurerMember,
 } from "@/lib/verdia";
@@ -56,6 +57,7 @@ export default function InsurerCohortPage() {
   }, []);
 
   const distribution = useMemo(() => groupBandCounts(members), [members]);
+  const financials = useMemo(() => (cohort ? buildCohortFinancials(cohort) : null), [cohort]);
 
   return (
     <AppShell role="insurer">
@@ -81,30 +83,45 @@ export default function InsurerCohortPage() {
               </div>
             </section>
 
-            <section className="kpi-strip kpi-strip--five">
-              <div className="glass-card kpi-card">
-                <div className="card-label">Total members</div>
-                <div className="card-value">{cohort.member_count.toLocaleString()}</div>
-              </div>
-              <div className="glass-card kpi-card">
-                <div className="card-label">Avg score</div>
-                <div className="card-value">
-                  <AnimatedNumber value={cohort.avg_rolling_score} decimals={1} />
+            {financials ? (
+              <section className="kpi-strip kpi-strip--five">
+                <div className="glass-card kpi-card">
+                  <div className="card-label">Insured lives</div>
+                  <div className="card-value">{cohort.member_count.toLocaleString()}</div>
+                  <div className="card-copy">covered members</div>
                 </div>
-              </div>
-              <div className="glass-card kpi-card">
-                <div className="card-label">High risk</div>
-                <div className="card-value">{cohort.band_counts.diabetic.toLocaleString()}</div>
-              </div>
-              <div className="glass-card kpi-card">
-                <div className="card-label">MLR delta</div>
-                <div className="card-value">{cohort.mlr_delta_pct.toFixed(2)}pp</div>
-              </div>
-              <div className="glass-card kpi-card">
-                <div className="card-label">Premium impact</div>
-                <div className="card-value">{formatCurrency(cohort.projected_savings_cents, { sign: true })}</div>
-              </div>
-            </section>
+                <div className="glass-card kpi-card">
+                  <div className="card-label">Avg metabolic score</div>
+                  <div className="card-value">
+                    <AnimatedNumber value={cohort.avg_rolling_score} decimals={1} />
+                  </div>
+                  <div className="card-copy">
+                    {financials.scoreDeltaVsNeutral <= 0 ? "↓" : "↑"}{" "}
+                    {Math.abs(financials.scoreDeltaVsNeutral).toFixed(1)} vs neutral 50
+                  </div>
+                </div>
+                <div className="glass-card kpi-card">
+                  <div className="card-label">High risk</div>
+                  <div className="card-value">{cohort.band_counts.diabetic.toLocaleString()}</div>
+                  <div className="card-copy">{financials.highRiskShare.toFixed(1)}% of cohort</div>
+                </div>
+                <div className="glass-card kpi-card">
+                  <div className="card-label">Annual underwriting profit</div>
+                  <div className="card-value">{formatCompactCurrency(financials.netMarginCents)}</div>
+                  <div className="card-copy">
+                    {formatCompactCurrency(financials.perMemberMarginCents)} per member
+                  </div>
+                </div>
+                <div className="glass-card kpi-card">
+                  <div className="card-label">Loss ratio (MLR)</div>
+                  <div className="card-value">{financials.lossRatioPct.toFixed(1)}%</div>
+                  <div className="card-copy">
+                    {financials.lossRatioDeltaPct >= 0 ? "↓" : "↑"}{" "}
+                    {Math.abs(financials.lossRatioDeltaPct).toFixed(1)}pp vs A1C baseline
+                  </div>
+                </div>
+              </section>
+            ) : null}
 
             <section className="dashboard-main">
               <div className="dashboard-main__primary">

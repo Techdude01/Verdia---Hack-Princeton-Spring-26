@@ -38,11 +38,70 @@ export type CohortResponse = {
   member_count: number;
   avg_rolling_score: number;
   band_counts: { normal: number; prediabetic: number; diabetic: number };
+  premium_revenue_cents: number;
   baseline_claims_cents: number;
   projected_claims_cents: number;
   projected_savings_cents: number;
+  net_margin_cents: number;
   mlr_delta_pct: number;
 };
+
+export type CohortFinancials = {
+  premiumRevenueCents: number;
+  projectedClaimsCents: number;
+  baselineClaimsCents: number;
+  netMarginCents: number;
+  baselineMarginCents: number;
+  marginUpliftCents: number;
+  lossRatioPct: number;
+  baselineLossRatioPct: number;
+  lossRatioDeltaPct: number;
+  perMemberMarginCents: number;
+  highRiskShare: number;
+  scoreDeltaVsNeutral: number;
+};
+
+const NEUTRAL_SCORE = 50;
+
+/**
+ * Derives demo-ready financial KPIs from the raw cohort projection. The
+ * backend already returns premium revenue and net margin; this helper layers
+ * in the per-member, loss-ratio, and risk-mix views the insurer dashboard
+ * surfaces alongside them.
+ */
+export function buildCohortFinancials(cohort: CohortResponse): CohortFinancials {
+  const premium = Math.max(cohort.premium_revenue_cents, 0);
+  const baselineMargin = premium - cohort.baseline_claims_cents;
+  const lossRatio = premium > 0 ? (cohort.projected_claims_cents / premium) * 100 : 0;
+  const baselineLossRatio = premium > 0 ? (cohort.baseline_claims_cents / premium) * 100 : 0;
+  const members = Math.max(cohort.member_count, 1);
+  return {
+    premiumRevenueCents: premium,
+    projectedClaimsCents: cohort.projected_claims_cents,
+    baselineClaimsCents: cohort.baseline_claims_cents,
+    netMarginCents: cohort.net_margin_cents,
+    baselineMarginCents: baselineMargin,
+    marginUpliftCents: cohort.net_margin_cents - baselineMargin,
+    lossRatioPct: Math.round(lossRatio * 10) / 10,
+    baselineLossRatioPct: Math.round(baselineLossRatio * 10) / 10,
+    lossRatioDeltaPct: Math.round((baselineLossRatio - lossRatio) * 10) / 10,
+    perMemberMarginCents: Math.round(cohort.net_margin_cents / members),
+    highRiskShare: Math.round((cohort.band_counts.diabetic / members) * 1000) / 10,
+    scoreDeltaVsNeutral: Math.round((cohort.avg_rolling_score - NEUTRAL_SCORE) * 10) / 10,
+  };
+}
+
+/**
+ * Compact currency for KPI cards: $5.94M, $254K, $7.5K, $812. Always positive
+ * formatting; pair with sign indicators in the UI when needed.
+ */
+export function formatCompactCurrency(cents: number): string {
+  const dollars = Math.abs(cents) / 100;
+  if (dollars >= 1_000_000) return `$${(dollars / 1_000_000).toFixed(2)}M`;
+  if (dollars >= 10_000) return `$${(dollars / 1_000).toFixed(0)}K`;
+  if (dollars >= 1_000) return `$${(dollars / 1_000).toFixed(1)}K`;
+  return `$${dollars.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+}
 
 export type InsurerMember = {
   id: number;

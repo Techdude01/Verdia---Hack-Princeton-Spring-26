@@ -36,22 +36,51 @@ def _is_generic_name(value: str | None) -> bool:
 
 
 def infer_item_name_from_context(context: str | None) -> str | None:
-    """Pull the first 'Observed item(s):' value out of the vision context blob."""
+    """Infer a usable item name from vision context text."""
     if not context:
         return None
     candidate = ""
+    visible_text = ""
     for line in context.splitlines():
         stripped = line.strip()
         if not stripped:
             continue
         if stripped.lower().startswith("observed item"):
             candidate = stripped.split(":", 1)[1].strip() if ":" in stripped else ""
-            break
-    if not candidate:
-        return None
+        elif stripped.lower().startswith("visible text"):
+            visible_text = stripped.split(":", 1)[1].strip() if ":" in stripped else ""
+
     cleaned = re.sub(r"^[\-\*\d\.\)\s]+", "", candidate).strip()
     primary = re.split(r"\s*(?:,|;|\||/)\s*", cleaned, maxsplit=1)[0].strip(" .:-")
+    generic_primary = primary.lower() in {"beverage can", "drink can", "can", "beverage", "drink"}
+
+    if visible_text:
+        text = re.sub(r"\s+", " ", visible_text).strip()
+        upper = text.upper()
+        if "CELSIUS" in upper:
+            flavor = None
+            for token in ("TROPICAL VIBE", "SPARKLING ORANGE", "PEACH VIBE", "ARCTIC VIBE"):
+                if token in upper:
+                    flavor = token.title()
+                    break
+            return f"Celsius {flavor}"[:255] if flavor else "Celsius Energy Drink"
+        tokens = [t for t in re.split(r"[^A-Za-z0-9]+", text) if t]
+        if generic_primary and tokens:
+            return " ".join(tokens[:4])[:255]
+
     return primary[:255] if primary else None
+
+
+def extract_visible_text_from_context(context: str | None) -> str | None:
+    if not context:
+        return None
+    for line in context.splitlines():
+        stripped = line.strip()
+        if stripped.lower().startswith("visible text"):
+            text = stripped.split(":", 1)[1].strip() if ":" in stripped else ""
+            if text and text.lower() != "none":
+                return re.sub(r"\s+", " ", text)[:255]
+    return None
 
 
 def _build_scoring_evidence(event: models.FoodEvent) -> dict | None:
@@ -266,6 +295,14 @@ def _mark_event_failed(
     """Persist scoring failure on the event and publish a status to the client."""
     from app.redis_client import get_redis
 
+    log.error(
+        "Marking event %s (user %s, source=%s, item=%r) as failed: %s",
+        event.id,
+        user_id,
+        event.source,
+        event.item_name,
+        reason,
+    )
     raw = dict(event.raw_json or {})
     raw["scoring_status"] = "failed"
     raw["scoring_failure_reason"] = reason
@@ -349,6 +386,7 @@ async def process_image_event_in_background(
             context_result = context_outcome
 
         contextual_item_name = infer_item_name_from_context(context_result.get("context"))
+        context_visible_text = extract_visible_text_from_context(context_result.get("context"))
 
         json_item_name: str | None = None
         json_is_food = True
@@ -378,6 +416,8 @@ async def process_image_event_in_background(
         raw["vision_model"] = json_model or context_result.get("model_version")
         raw["vision_context"] = context_result.get("context")
         raw["vision_context_item_name"] = contextual_item_name
+        if context_visible_text and not raw.get("vision_ocr_text"):
+            raw["vision_ocr_text"] = context_visible_text
         if image_result is not None:
             raw["vision_items"] = [
                 {
@@ -396,9 +436,23 @@ async def process_image_event_in_background(
             raw["vision_item_name"] = image_result.item_name
 
         if image_result is not None and not json_is_food and json_confidence >= 0.7:
-            event.raw_json = raw
-            _mark_event_failed(db, event, user_id, "image not recognized as food")
-            return
+            context_recognized_food = bool(
+                contextual_item_name and not _is_generic_name(contextual_item_name)
+            )
+            hint_provided = bool((explicit_item_hint or "").strip())
+            override_provided = bool((item_name_override or "").strip())
+            if context_recognized_food or hint_provided or override_provided:
+                log.info(
+                    "Event %s: JSON vision flagged not-food (conf=%.2f) but context/hint "
+                    "produced food-like name %r — proceeding with scoring.",
+                    event_id,
+                    json_confidence,
+                    contextual_item_name or explicit_item_hint or item_name_override,
+                )
+            else:
+                event.raw_json = raw
+                _mark_event_failed(db, event, user_id, "image not recognized as food")
+                return
 
         raw["scoring_status"] = "scoring"
         event.item_name = resolved_item_name
@@ -431,10 +485,44 @@ async def process_image_event_in_background(
             else:
                 _mark_event_failed(db, event, user_id, str(exc))
                 return
-        except Exception:
-            log.exception("Background scoring pipeline failed for event %s", event_id)
-            _mark_event_failed(db, event, user_id, "scoring pipeline error")
-            return
+        except Exception as exc:
+            log.exception("Background scoring pipeline failed for event %s: %s", event_id, exc)
+            try:
+                db.rollback()
+            except Exception:
+                log.exception("Rollback failed for event %s", event_id)
+            fallback_name = (
+                (item_name_override or "").strip()
+                or (explicit_item_hint or "").strip()
+                or (contextual_item_name or "").strip()
+                or event.item_name
+            )
+            try:
+                fallback_result = gemini_mod.score_food_heuristic(fallback_name)
+                summary = _persist_score_and_aggregates(db, event, fallback_result)
+                raw = dict(event.raw_json or {})
+                raw["scoring_status"] = "scored"
+                raw["scoring_fallback"] = "heuristic_after_pipeline_error"
+                raw["scoring_fallback_reason"] = f"{type(exc).__name__}: {exc}"
+                event.raw_json = raw
+                db.commit()
+                log.warning(
+                    "Event %s recovered with heuristic scorer after pipeline error.",
+                    event_id,
+                )
+            except gemini_mod.NotFoodError:
+                _mark_event_failed(
+                    db, event, user_id, f"scoring pipeline error: {exc}"
+                )
+                return
+            except Exception as recover_exc:
+                log.exception(
+                    "Heuristic recovery failed for event %s: %s", event_id, recover_exc
+                )
+                _mark_event_failed(
+                    db, event, user_id, f"scoring pipeline error: {exc}"
+                )
+                return
 
         raw = dict(event.raw_json or {})
         raw["scoring_status"] = "scored"

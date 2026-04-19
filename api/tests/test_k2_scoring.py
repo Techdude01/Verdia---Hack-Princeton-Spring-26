@@ -70,6 +70,11 @@ def test_not_food_placeholder_reasoning_is_retried():
             '{"not_food": true, "reasoning": "<one sentence why it is not a food or drink>"}'
         )
 
+    with pytest.raises(ValueError, match="template placeholder"):
+        gemini._parse_score_response(
+            '{"not_food": true, "reasoning": "one concise sentence why it is not a food or drink"}'
+        )
+
 
 def test_score_food_uses_chat_response(monkeypatch):
     monkeypatch.setattr(gemini.settings, "K2THINK_API_KEY", "test-key")

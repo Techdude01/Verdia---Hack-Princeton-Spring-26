@@ -289,7 +289,11 @@ def _parse_score_response(text: str) -> FoodScoreResult:
     if data.get("not_food"):
         reason = str(data.get("reasoning", "")).strip() or "Item is not a food or drink."
         lowered = reason.lower()
-        if "<one sentence" in lowered or "one sentence why it is not a food or drink" in lowered:
+        if (
+            "<one sentence" in lowered
+            or "one sentence why it is not a food or drink" in lowered
+            or "one concise sentence why it is not a food or drink" in lowered
+        ):
             raise ValueError("K2 Think returned template placeholder for not_food reasoning")
         raise NotFoodError(reason)
     score = int(data["metabolic_risk_score"])

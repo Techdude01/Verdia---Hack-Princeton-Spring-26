@@ -9,9 +9,11 @@ import { TrendChart } from "@/components/ui/trend-chart";
 import { useToast } from "@/components/ui/toast-provider";
 import { useApi } from "@/lib/api";
 import {
+  buildCohortFinancials,
   buildMemberTrend,
   cnRiskFromBand,
   CohortResponse,
+  formatCompactCurrency,
   formatCurrency,
   groupBandCounts,
   InsurerMember,
@@ -85,17 +87,29 @@ export default function InsurerDashboard() {
   }, [handleCohortRefresh, socket]);
 
   const distribution = useMemo(() => groupBandCounts(state?.members ?? []), [state]);
+  const financials = useMemo(
+    () => (state ? buildCohortFinancials(state.cohort) : null),
+    [state],
+  );
   const claimsSeries = useMemo(() => {
-    if (!state) return [];
-    const baseline = state.cohort.baseline_claims_cents / 100;
-    const projected = state.cohort.projected_claims_cents / 100;
-    return Array.from({ length: 6 }, (_, index) => ({
-      label: `M${index + 1}`,
-      claims: Math.round((baseline - index * 1800) * 100) / 100,
-      projected: Math.round((projected - index * 1500) * 100) / 100,
-      score: Math.round((state.cohort.avg_rolling_score + (2 - index) * 1.4) * 10) / 10,
-    }));
-  }, [state]);
+    if (!state || !financials) return [];
+    const monthlyPremium = financials.premiumRevenueCents / 12 / 100;
+    const monthlyClaims = financials.projectedClaimsCents / 12 / 100;
+    const monthlyBaselineClaims = financials.baselineClaimsCents / 12 / 100;
+    return Array.from({ length: 6 }, (_, index) => {
+      const compounding = 1 + index * 0.012;
+      const claimsTrend = monthlyClaims * (1 - index * 0.01);
+      const baselineTrend = monthlyBaselineClaims * compounding;
+      const profit = monthlyPremium - claimsTrend;
+      return {
+        label: `M${index + 1}`,
+        baselineClaims: Math.round(baselineTrend * 100) / 100,
+        projectedClaims: Math.round(claimsTrend * 100) / 100,
+        profit: Math.round(profit * 100) / 100,
+        score: Math.round((state.cohort.avg_rolling_score + (2 - index) * 1.4) * 10) / 10,
+      };
+    });
+  }, [state, financials]);
 
   const topMembers = useMemo(() => {
     return [...(state?.members ?? [])]
@@ -135,30 +149,45 @@ export default function InsurerDashboard() {
               </div>
             </section>
 
-            <section className="kpi-strip kpi-strip--five">
-              <div className="glass-card kpi-card">
-                <div className="card-label">Total members</div>
-                <div className="card-value">{state.cohort.member_count.toLocaleString()}</div>
-              </div>
-              <div className="glass-card kpi-card">
-                <div className="card-label">Avg score</div>
-                <div className="card-value">
-                  <AnimatedNumber value={state.cohort.avg_rolling_score} decimals={1} />
+            {financials ? (
+              <section className="kpi-strip kpi-strip--five">
+                <div className="glass-card kpi-card">
+                  <div className="card-label">Insured lives</div>
+                  <div className="card-value">{state.cohort.member_count.toLocaleString()}</div>
+                  <div className="card-copy">covered members</div>
                 </div>
-              </div>
-              <div className="glass-card kpi-card">
-                <div className="card-label">High risk</div>
-                <div className="card-value">{state.cohort.band_counts.diabetic.toLocaleString()}</div>
-              </div>
-              <div className="glass-card kpi-card">
-                <div className="card-label">Score delta</div>
-                <div className="card-value">-1.2</div>
-              </div>
-              <div className="glass-card kpi-card">
-                <div className="card-label">Premium impact</div>
-                <div className="card-value">{formatCurrency(state.cohort.projected_savings_cents, { sign: true })}</div>
-              </div>
-            </section>
+                <div className="glass-card kpi-card">
+                  <div className="card-label">Avg metabolic score</div>
+                  <div className="card-value">
+                    <AnimatedNumber value={state.cohort.avg_rolling_score} decimals={1} />
+                  </div>
+                  <div className="card-copy">
+                    {financials.scoreDeltaVsNeutral <= 0 ? "↓" : "↑"}{" "}
+                    {Math.abs(financials.scoreDeltaVsNeutral).toFixed(1)} vs neutral 50
+                  </div>
+                </div>
+                <div className="glass-card kpi-card">
+                  <div className="card-label">High risk</div>
+                  <div className="card-value">{state.cohort.band_counts.diabetic.toLocaleString()}</div>
+                  <div className="card-copy">{financials.highRiskShare.toFixed(1)}% of cohort</div>
+                </div>
+                <div className="glass-card kpi-card">
+                  <div className="card-label">Annual underwriting profit</div>
+                  <div className="card-value">{formatCompactCurrency(financials.netMarginCents)}</div>
+                  <div className="card-copy">
+                    {formatCompactCurrency(financials.perMemberMarginCents)} per member · premium − projected claims
+                  </div>
+                </div>
+                <div className="glass-card kpi-card">
+                  <div className="card-label">Loss ratio (MLR)</div>
+                  <div className="card-value">{financials.lossRatioPct.toFixed(1)}%</div>
+                  <div className="card-copy">
+                    {financials.lossRatioDeltaPct >= 0 ? "↓" : "↑"}{" "}
+                    {Math.abs(financials.lossRatioDeltaPct).toFixed(1)}pp vs A1C baseline
+                  </div>
+                </div>
+              </section>
+            ) : null}
 
             <section className="dashboard-main">
               <div className="dashboard-main__primary">
@@ -233,27 +262,106 @@ export default function InsurerDashboard() {
               <div className="glass-card chart-card span-full">
                 <div className="toolbar-row">
                   <div>
-                    <div className="card-label">Claims impact</div>
-                    <div className="card-copy">Claims cost bars layered with average score movement.</div>
+                    <div className="card-label">Profit & claims projection</div>
+                    <div className="card-copy">
+                      Monthly net underwriting profit (premium − projected claims) layered against the
+                      A1C-only baseline claims trajectory.
+                    </div>
                   </div>
+                  {financials ? (
+                    <div className="grid grid-cols-3 gap-4 text-right">
+                      <div>
+                        <div className="card-label">Premium revenue</div>
+                        <div className="card-value text-lg">
+                          {formatCompactCurrency(financials.premiumRevenueCents)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="card-label">Projected claims</div>
+                        <div className="card-value text-lg">
+                          {formatCompactCurrency(financials.projectedClaimsCents)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="card-label">Avoided claims</div>
+                        <div className="card-value text-lg">
+                          {formatCurrency(state.cohort.projected_savings_cents, { sign: true })}
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
                 <div className="chart-shell">
                   <ResponsiveContainer width="100%" height="100%">
                     <ComposedChart data={claimsSeries}>
                       <CartesianGrid stroke="rgba(15, 23, 42, 0.08)" vertical={false} />
                       <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "var(--color-ink-muted)" }} />
-                      <YAxis yAxisId="left" axisLine={false} tickLine={false} tick={{ fill: "var(--color-ink-muted)" }} />
-                      <YAxis yAxisId="right" orientation="right" axisLine={false} tickLine={false} tick={{ fill: "var(--color-ink-muted)" }} />
+                      <YAxis
+                        yAxisId="left"
+                        axisLine={false}
+                        tickLine={false}
+                        tick={{ fill: "var(--color-ink-muted)" }}
+                        tickFormatter={(value: number) => `$${Math.round(value / 1000)}K`}
+                      />
+                      <YAxis
+                        yAxisId="right"
+                        orientation="right"
+                        axisLine={false}
+                        tickLine={false}
+                        tick={{ fill: "var(--color-ink-muted)" }}
+                      />
                       <Tooltip
                         contentStyle={{
                           borderRadius: 8,
                           background: "rgba(255,255,255,0.94)",
                           border: "1px solid rgba(15,23,42,0.08)",
                         }}
+                        formatter={(value: number, name: string) =>
+                          name === "score"
+                            ? [value.toFixed(1), "Avg score"]
+                            : [
+                                `$${value.toLocaleString(undefined, { maximumFractionDigits: 0 })}`,
+                                name === "profit"
+                                  ? "Net profit"
+                                  : name === "projectedClaims"
+                                    ? "Projected claims"
+                                    : "Baseline claims",
+                              ]
+                        }
                       />
-                      <Bar yAxisId="left" dataKey="claims" fill="rgba(79, 70, 229, 0.26)" radius={[8, 8, 0, 0]} />
-                      <Bar yAxisId="left" dataKey="projected" fill="rgba(29, 158, 117, 0.35)" radius={[8, 8, 0, 0]} />
-                      <Line yAxisId="right" type="monotone" dataKey="score" stroke="var(--accent-primary)" strokeWidth={2.5} dot={false} />
+                      <Bar
+                        yAxisId="left"
+                        dataKey="baselineClaims"
+                        name="baselineClaims"
+                        fill="rgba(79, 70, 229, 0.22)"
+                        radius={[8, 8, 0, 0]}
+                      />
+                      <Bar
+                        yAxisId="left"
+                        dataKey="projectedClaims"
+                        name="projectedClaims"
+                        fill="rgba(29, 158, 117, 0.45)"
+                        radius={[8, 8, 0, 0]}
+                      />
+                      <Line
+                        yAxisId="left"
+                        type="monotone"
+                        dataKey="profit"
+                        name="profit"
+                        stroke="var(--risk-low)"
+                        strokeWidth={2.75}
+                        dot={{ r: 3, strokeWidth: 0, fill: "var(--risk-low)" }}
+                      />
+                      <Line
+                        yAxisId="right"
+                        type="monotone"
+                        dataKey="score"
+                        name="score"
+                        stroke="var(--accent-primary)"
+                        strokeWidth={2}
+                        strokeDasharray="4 3"
+                        dot={false}
+                      />
                     </ComposedChart>
                   </ResponsiveContainer>
                 </div>
